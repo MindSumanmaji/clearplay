@@ -8711,11 +8711,25 @@
       if (downloadModal) downloadModal.hidden = true;
     }
 
+    function getOrCreateDownloadFrame() {
+      let dlFrame = document.querySelector('#dl-hidden-frame');
+      if (!dlFrame) {
+        dlFrame = document.createElement('iframe');
+        dlFrame.id = 'dl-hidden-frame';
+        dlFrame.name = 'dl-hidden-frame';
+        dlFrame.hidden = true;
+        dlFrame.style.display = 'none';
+        document.body.appendChild(dlFrame);
+      }
+      return dlFrame;
+    }
+
     function submitMuxDownloadForm(fields) {
+      getOrCreateDownloadFrame();
       const formEl = document.createElement('form');
       formEl.method = 'POST';
       formEl.action = `${API_BASE}/api/download/mux`;
-      formEl.target = '_self';
+      formEl.target = 'dl-hidden-frame';
       formEl.style.display = 'none';
       for (const [k, v] of Object.entries(fields)) {
         if (!v) continue;
@@ -8727,12 +8741,24 @@
       }
       document.body.appendChild(formEl);
       formEl.submit();
-      setTimeout(() => formEl.remove(), 1500);
+      setTimeout(() => formEl.remove(), 2000);
     }
 
-    function triggerMediaDownload(videoId, opt, videoTitle = 'YouTube video') {
+    async function triggerMediaDownload(videoId, opt, videoTitle = 'YouTube video') {
       if (!videoId || !opt) return;
       if (opt._clientMux) {
+        try {
+          const probe = await fetch(`${API_BASE}/api/download/mux`, { method: 'POST' });
+          if (probe.status === 405 || probe.status === 404) {
+            if (opt.kind === 'audio' && opt._aUrl) {
+              window.open(opt._aUrl, '_blank', 'noopener');
+              showToast(`Opening ${opt.label} stream while server finishes updating…`);
+              return;
+            }
+            showToast('Download server is still finishing update — retry in 1-2 minutes');
+            return;
+          }
+        } catch (_) {}
         submitMuxDownloadForm({
           v_url: opt._vUrl || '',
           a_url: opt._aUrl || '',
@@ -8755,10 +8781,35 @@
     }
 
     async function fetchClientInvidiousOptions(videoId, signal) {
-      const resp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}`, { signal });
-      if (!resp.ok) throw new Error('Could not load video streams.');
-      const data = await resp.json();
-      if (!data || !Array.isArray(data.adaptiveFormats)) throw new Error('No video streams returned.');
+      let data = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const attemptCtrl = new AbortController();
+        const abortLink = () => attemptCtrl.abort();
+        signal?.addEventListener('abort', abortLink, { once: true });
+        const timer = setTimeout(() => attemptCtrl.abort(), 14000);
+        try {
+          const resp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}`, {
+            signal: attemptCtrl.signal
+          });
+          if (resp.ok) {
+            const parsed = await resp.json();
+            if (parsed && Array.isArray(parsed.adaptiveFormats)) {
+              data = parsed;
+              break;
+            }
+          }
+          lastErr = new Error('Could not load video streams.');
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          lastErr = err;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', abortLink);
+        }
+      }
+      if (!data) throw (lastErr || new Error('Could not load video streams.'));
 
       const parseHeight = val => {
         const m = String(val || '').match(/(\d{3,4})p/);
