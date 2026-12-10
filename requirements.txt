@@ -3,4 +3,5 @@ flask-cors>=4.0.0
 requests>=2.31,<3.0
 yt-dlp>=2026.10.0
 gunicorn>=21.2.0
+imageio-ffmpeg>=0.5.1
 

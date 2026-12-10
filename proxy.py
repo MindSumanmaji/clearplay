@@ -13,9 +13,10 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
-from urllib.parse import parse_qs, quote_plus, urlparse
+from urllib.parse import parse_qs, quote, quote_plus, urlparse
 import xml.etree.ElementTree as ET
 
 import requests
@@ -751,123 +752,337 @@ def home_feed():
     })
 
 
-_AUDIO_URL_CACHE = {}
-_AUDIO_CACHE_LOCK = threading.Lock()
-_AUDIO_CACHE_MAX = 120
+_FORMAT_CACHE = {}
+_FORMAT_CACHE_LOCK = threading.Lock()
+_FORMAT_CACHE_MAX = 100
+_INVIDIOUS_HOSTS = ["https://yt.chocolatemoo53.com"]
+_FFMPEG_EXE = None
+_FFMPEG_CHECKED = False
 
 
-def _audio_mime_from_info(info):
-    ext = str(info.get("ext") or "").lower()
-    acodec = str(info.get("acodec") or "").lower()
-    if ext in ("m4a", "mp4") or "mp4a" in acodec or "aac" in acodec:
-        return "audio/mp4"
-    if ext == "webm" or "opus" in acodec or "vorbis" in acodec:
-        return "audio/webm"
-    if ext in ("mp3", "mpeg"):
-        return "audio/mpeg"
-    return "audio/mp4"
+def _get_ffmpeg_exe():
+    """Return path to system or bundled ffmpeg executable, cached after first check."""
+    global _FFMPEG_EXE, _FFMPEG_CHECKED
+    if _FFMPEG_CHECKED:
+        return _FFMPEG_EXE
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        try:
+            import imageio_ffmpeg
+            exe = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            exe = None
+    _FFMPEG_EXE = exe
+    _FFMPEG_CHECKED = True
+    return exe
 
 
-def _resolve_audio_stream(video_id, force_refresh=False):
-    """Extract and briefly cache the direct audio-only stream URL for a video."""
+def _url_expiry_ts(stream_url, now):
+    exp_vals = parse_qs(urlparse(stream_url or "").query).get("expire", [])
+    if exp_vals and exp_vals[0].isdigit():
+        return int(exp_vals[0])
+    return int(now + 3600)
+
+
+def _safe_int(val):
+    try:
+        num = int(val)
+        return num if num > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_height(label_or_height):
+    if isinstance(label_or_height, (int, float)):
+        return int(label_or_height)
+    m = re.search(r"(\d{3,4})p", str(label_or_height or ""))
+    return int(m.group(1)) if m else None
+
+
+def _extract_invidious_formats(video_id):
+    """Fetch video/audio stream URLs and metadata from Invidious API."""
     now = time.time()
-    if not force_refresh:
-        with _AUDIO_CACHE_LOCK:
-            cached = _AUDIO_URL_CACHE.get(video_id)
-            if cached and cached["expires_at"] > now:
-                return cached
+    for host in _INVIDIOUS_HOSTS:
+        try:
+            resp = requests.get(f"{host}/api/v1/videos/{video_id}", timeout=(4, 8))
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not isinstance(data, dict) or not data.get("videoId"):
+                continue
 
-    client_profiles = [
-        {"youtube": {"player_client": ["android"]}},
-    ]
+            progressive = {}
+            for fs in data.get("formatStreams") or []:
+                url = fs.get("url")
+                height = _parse_height(fs.get("resolution") or fs.get("qualityLabel"))
+                if not url or not height or fs.get("container") != "mp4":
+                    continue
+                progressive[height] = {
+                    "url": url,
+                    "ext": "mp4",
+                    "mime": "video/mp4",
+                    "size": _safe_int(fs.get("clen")),
+                    "headers": {},
+                }
+
+            audio_m4a = None
+            audio_webm = None
+            video_mp4 = {}
+            video_webm = {}
+
+            for af in data.get("adaptiveFormats") or []:
+                url = af.get("url")
+                if not url:
+                    continue
+                ftype = str(af.get("type") or "").lower()
+                container = str(af.get("container") or "").lower()
+                itag = str(af.get("itag") or "")
+                bitrate = _safe_int(af.get("bitrate")) or 0
+                clen = _safe_int(af.get("clen"))
+
+                if ftype.startswith("audio/"):
+                    item = {
+                        "url": url,
+                        "mime": "audio/mp4" if ("mp4" in ftype or container == "m4a") else "audio/webm",
+                        "ext": "m4a" if ("mp4" in ftype or container == "m4a") else "webm",
+                        "bitrate": bitrate,
+                        "size": clen,
+                        "itag": itag,
+                        "headers": {},
+                    }
+                    if item["ext"] == "m4a":
+                        if not audio_m4a or itag == "140" or (audio_m4a.get("itag") != "140" and bitrate > audio_m4a["bitrate"]):
+                            audio_m4a = item
+                    else:
+                        if not audio_webm or itag == "251" or (audio_webm.get("itag") != "251" and bitrate > audio_webm["bitrate"]):
+                            audio_webm = item
+                elif ftype.startswith("video/"):
+                    height = _parse_height(af.get("qualityLabel") or af.get("resolution"))
+                    if not height or height < 144:
+                        continue
+                    is_avc = "avc1" in ftype
+                    is_vp9 = "vp9" in ftype or "vp09" in ftype
+                    if ("mp4" in ftype or container == "mp4") and is_avc:
+                        prev = video_mp4.get(height)
+                        if not prev or bitrate > prev["bitrate"]:
+                            video_mp4[height] = {
+                                "url": url,
+                                "ext": "mp4",
+                                "height": height,
+                                "bitrate": bitrate,
+                                "size": clen,
+                                "headers": {},
+                            }
+                    elif ("webm" in ftype or container == "webm") and is_vp9:
+                        prev = video_webm.get(height)
+                        if not prev or bitrate > prev["bitrate"]:
+                            video_webm[height] = {
+                                "url": url,
+                                "ext": "webm",
+                                "height": height,
+                                "bitrate": bitrate,
+                                "size": clen,
+                                "headers": {},
+                            }
+
+            if not (progressive or video_mp4 or video_webm or audio_m4a or audio_webm):
+                continue
+
+            all_urls = [
+                *[x["url"] for x in progressive.values()],
+                *[x["url"] for x in video_mp4.values()],
+                *[x["url"] for x in video_webm.values()],
+                *([audio_m4a["url"]] if audio_m4a else []),
+                *([audio_webm["url"]] if audio_webm else []),
+            ]
+            min_exp = min((_url_expiry_ts(u, now) for u in all_urls), default=int(now + 3600))
+            return {
+                "title": data.get("title") or "YouTube video",
+                "author": data.get("author") or "YouTube creator",
+                "duration": _safe_int(data.get("lengthSeconds")),
+                "progressive": progressive,
+                "video_mp4": video_mp4,
+                "video_webm": video_webm,
+                "audio_m4a": audio_m4a,
+                "audio_webm": audio_webm,
+                "expires_at": min(now + 900, min_exp - 120),
+            }
+        except Exception as err:
+            log.warning("Invidious format lookup failed on %s for %s: %s", host, video_id, err)
+    return None
+
+
+def _extract_ytdlp_formats(video_id):
+    """Fallback extraction via yt-dlp when Invidious is unavailable."""
+    now = time.time()
+    profiles = [{"youtube": {"player_client": ["android"]}}]
     if shutil.which("node") or shutil.which("deno"):
-        client_profiles.append(None)
-    last_err = None
-    for profile in client_profiles:
+        profiles.append(None)
+
+    for profile in profiles:
         opts = {
             "quiet": True,
             "no_warnings": True,
             "skip_download": True,
-            "format": "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best",
             "socket_timeout": 5,
             "retries": 0,
             "extractor_retries": 0,
             "noplaylist": True,
+            "ignore_no_formats_error": True,
         }
         if profile:
             opts["extractor_args"] = profile
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
-            if not info or not info.get("url"):
+            if not info or not info.get("formats"):
                 continue
-            stream_url = info["url"]
-            mime_type = _audio_mime_from_info(info)
-            req_headers = dict(info.get("http_headers") or {})
-            exp_vals = parse_qs(urlparse(stream_url).query).get("expire", [])
-            url_expire = int(exp_vals[0]) if exp_vals and exp_vals[0].isdigit() else int(now + 3600)
-            entry = {
-                "url": stream_url,
-                "mime": mime_type,
-                "headers": req_headers,
-                "expires_at": min(now + 1200, url_expire - 120),
-            }
-            with _AUDIO_CACHE_LOCK:
-                if len(_AUDIO_URL_CACHE) >= _AUDIO_CACHE_MAX:
-                    oldest_key = min(_AUDIO_URL_CACHE, key=lambda k: _AUDIO_URL_CACHE[k]["expires_at"])
-                    _AUDIO_URL_CACHE.pop(oldest_key, None)
-                _AUDIO_URL_CACHE[video_id] = entry
-            return entry
-        except Exception as err:
-            last_err = err
-            continue
 
-    log.warning("Audio stream extraction failed for %s: %s", video_id, last_err)
+            req_headers = dict(info.get("http_headers") or {})
+            progressive = {}
+            video_mp4 = {}
+            video_webm = {}
+            audio_m4a = None
+            audio_webm = None
+
+            for f in info.get("formats") or []:
+                url = f.get("url")
+                if not url or f.get("protocol") not in ("https", "http", None):
+                    continue
+                vcodec = str(f.get("vcodec") or "none").lower()
+                acodec = str(f.get("acodec") or "none").lower()
+                ext = str(f.get("ext") or "").lower()
+                height = _safe_int(f.get("height"))
+                size = _safe_int(f.get("filesize") or f.get("filesize_approx"))
+                tbr = int(f.get("tbr") or 0)
+
+                if vcodec != "none" and acodec != "none" and ext == "mp4" and height:
+                    progressive[height] = {
+                        "url": url,
+                        "ext": "mp4",
+                        "mime": "video/mp4",
+                        "size": size,
+                        "headers": req_headers,
+                    }
+                elif vcodec == "none" and acodec != "none":
+                    is_m4a = ext in ("m4a", "mp4") or "mp4a" in acodec or "aac" in acodec
+                    item = {
+                        "url": url,
+                        "mime": "audio/mp4" if is_m4a else "audio/webm",
+                        "ext": "m4a" if is_m4a else "webm",
+                        "bitrate": tbr,
+                        "size": size,
+                        "itag": str(f.get("format_id") or ""),
+                        "headers": req_headers,
+                    }
+                    if is_m4a:
+                        if not audio_m4a or tbr > audio_m4a["bitrate"]:
+                            audio_m4a = item
+                    elif ext == "webm" or "opus" in acodec:
+                        if not audio_webm or tbr > audio_webm["bitrate"]:
+                            audio_webm = item
+                elif vcodec != "none" and acodec == "none" and height and height >= 144:
+                    if ext == "mp4" and "avc1" in vcodec:
+                        prev = video_mp4.get(height)
+                        if not prev or tbr > prev["bitrate"]:
+                            video_mp4[height] = {
+                                "url": url, "ext": "mp4", "height": height,
+                                "bitrate": tbr, "size": size, "headers": req_headers,
+                            }
+                    elif ext == "webm" and "vp9" in vcodec:
+                        prev = video_webm.get(height)
+                        if not prev or tbr > prev["bitrate"]:
+                            video_webm[height] = {
+                                "url": url, "ext": "webm", "height": height,
+                                "bitrate": tbr, "size": size, "headers": req_headers,
+                            }
+
+            if not (progressive or video_mp4 or video_webm or audio_m4a or audio_webm):
+                continue
+
+            return {
+                "title": info.get("title") or "YouTube video",
+                "author": info.get("uploader") or info.get("channel") or "YouTube creator",
+                "duration": _safe_int(info.get("duration")),
+                "progressive": progressive,
+                "video_mp4": video_mp4,
+                "video_webm": video_webm,
+                "audio_m4a": audio_m4a,
+                "audio_webm": audio_webm,
+                "expires_at": now + 900,
+            }
+        except Exception as err:
+            log.warning("yt-dlp format lookup failed for %s: %s", video_id, err)
     return None
 
 
-@app.route("/api/audio/<video_id>", methods=["GET", "HEAD"])
-def audio_stream(video_id):
-    """Relay audio-only byte ranges for native HTML5 background playback."""
-    if not VIDEO_ID.fullmatch(video_id):
-        return jsonify({"error": "Invalid YouTube video ID."}), 400
+def _resolve_media_formats(video_id, force_refresh=False):
+    """Extract and cache downloadable video and audio formats for a YouTube video."""
+    now = time.time()
+    if not force_refresh:
+        with _FORMAT_CACHE_LOCK:
+            cached = _FORMAT_CACHE.get(video_id)
+            if cached and cached["expires_at"] > now:
+                return cached
 
-    entry = _resolve_audio_stream(video_id, force_refresh=False)
-    if not entry:
-        return jsonify({"error": "Audio stream is unavailable for this video."}), 502
+    entry = _extract_invidious_formats(video_id) or _extract_ytdlp_formats(video_id)
+    if entry:
+        with _FORMAT_CACHE_LOCK:
+            if len(_FORMAT_CACHE) >= _FORMAT_CACHE_MAX:
+                oldest = min(_FORMAT_CACHE, key=lambda k: _FORMAT_CACHE[k]["expires_at"])
+                _FORMAT_CACHE.pop(oldest, None)
+            _FORMAT_CACHE[video_id] = entry
+    return entry
 
-    def _open_upstream(item):
-        headers = dict(item.get("headers") or {})
+
+def _build_content_disposition(title, suffix, ext):
+    """Build ASCII + RFC 5987 UTF-8 Content-Disposition attachment header."""
+    raw = re.sub(r'[\\/:*?"<>|\r\n]+', " ", str(title or "video")).strip()
+    raw = " ".join(raw.split())[:80] or "video"
+    full_name = f"{raw}{suffix}.{ext}"
+    ascii_base = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("_") or "clearplay_video"
+    ascii_name = f"{ascii_base}{suffix}.{ext}"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(full_name)}"
+
+
+def _relay_upstream_stream(stream_url, headers, mime_type, refresh_fn=None, content_disposition=None):
+    """Relay byte-ranges from an upstream media URL cleanly to Flask client."""
+    def _open(url, hdrs):
+        h = dict(hdrs or {})
         range_hdr = request.headers.get("Range")
         if range_hdr:
-            headers["Range"] = range_hdr
+            h["Range"] = range_hdr
         elif request.method == "HEAD":
-            headers["Range"] = "bytes=0-1"
-        return requests.get(item["url"], headers=headers, stream=True, timeout=(6, 20))
+            h["Range"] = "bytes=0-1"
+        return requests.get(url, headers=h, stream=True, timeout=(6, 25))
 
     try:
-        upstream = _open_upstream(entry)
-        if upstream.status_code in (403, 410):
+        upstream = _open(stream_url, headers)
+        if upstream.status_code in (403, 410) and refresh_fn:
             upstream.close()
-            entry = _resolve_audio_stream(video_id, force_refresh=True)
-            if not entry:
-                return jsonify({"error": "Audio stream expired and could not refresh."}), 502
-            upstream = _open_upstream(entry)
+            refreshed = refresh_fn()
+            if not refreshed:
+                return jsonify({"error": "Stream expired and could not refresh."}), 502
+            stream_url, headers, mime_type = refreshed
+            upstream = _open(stream_url, headers)
     except requests.RequestException:
-        return jsonify({"error": "Could not reach audio stream CDN."}), 502
+        return jsonify({"error": "Could not reach upstream media CDN."}), 502
 
     if upstream.status_code not in (200, 206):
         status_code = upstream.status_code
         upstream.close()
-        log.warning("Audio upstream returned HTTP %s for %s", status_code, video_id)
-        return jsonify({"error": "Upstream audio stream rejected request."}), 502
+        log.warning("Media upstream returned HTTP %s", status_code)
+        return jsonify({"error": "Upstream media stream rejected request."}), 502
 
     resp_headers = {
-        "Content-Type": upstream.headers.get("Content-Type") or entry["mime"],
+        "Content-Type": upstream.headers.get("Content-Type") or mime_type,
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=300",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Disposition",
     }
+    if content_disposition:
+        resp_headers["Content-Disposition"] = content_disposition
+
     content_range = upstream.headers.get("Content-Range", "")
     if request.method == "HEAD":
         upstream.close()
@@ -886,7 +1101,7 @@ def audio_stream(video_id):
 
     def _generate():
         try:
-            for chunk in upstream.iter_content(chunk_size=32768):
+            for chunk in upstream.iter_content(chunk_size=65536):
                 if chunk:
                     yield chunk
         finally:
@@ -899,9 +1114,368 @@ def audio_stream(video_id):
     )
 
 
+def _stream_ffmpeg_mux(cmd, mime_type, content_disposition, retry_cmd_fn=None):
+    """Run ffmpeg streaming pipe:1 with pre-flight first-chunk check and safe cleanup."""
+    def _spawn_and_prime(command):
+        proc = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=65536,
+        )
+        first_chunk = proc.stdout.read(8192)
+        if not first_chunk:
+            err_txt = ""
+            try:
+                err_txt = (proc.stderr.read() or b"").decode("utf-8", "ignore")[:300]
+            except Exception:
+                pass
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except Exception:
+                pass
+            log.warning("ffmpeg produced empty output: %s", err_txt)
+            return None, None
+        return proc, first_chunk
+
+    proc, first_chunk = _spawn_and_prime(cmd)
+    if not proc and retry_cmd_fn:
+        new_cmd = retry_cmd_fn()
+        if new_cmd:
+            proc, first_chunk = _spawn_and_prime(new_cmd)
+
+    if not proc or not first_chunk:
+        return jsonify({"error": "Could not prepare download stream. Try another quality or retry."}), 502
+
+    resp_headers = {
+        "Content-Type": mime_type,
+        "Content-Disposition": content_disposition,
+        "Cache-Control": "no-store",
+        "Access-Control-Expose-Headers": "Content-Disposition",
+    }
+
+    def _generate():
+        try:
+            yield first_chunk
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            for pipe in (proc.stdout, proc.stderr):
+                try:
+                    if pipe:
+                        pipe.close()
+                except Exception:
+                    pass
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    return Response(stream_with_context(_generate()), status=200, headers=resp_headers)
+
+
+@app.route("/api/audio/<video_id>", methods=["GET", "HEAD"])
+def audio_stream(video_id):
+    """Relay audio-only byte ranges for native HTML5 background playback."""
+    if not VIDEO_ID.fullmatch(video_id):
+        return jsonify({"error": "Invalid YouTube video ID."}), 400
+
+    fmt = _resolve_media_formats(video_id, force_refresh=False)
+    audio = (fmt or {}).get("audio_m4a") or (fmt or {}).get("audio_webm")
+    if not audio:
+        return jsonify({"error": "Audio stream is unavailable for this video."}), 502
+
+    def _refresh_audio():
+        refreshed = _resolve_media_formats(video_id, force_refresh=True)
+        item = (refreshed or {}).get("audio_m4a") or (refreshed or {}).get("audio_webm")
+        return (item["url"], item.get("headers") or {}, item["mime"]) if item else None
+
+    return _relay_upstream_stream(
+        audio["url"],
+        audio.get("headers") or {},
+        audio["mime"],
+        refresh_fn=_refresh_audio,
+    )
+
+
+@app.get("/api/download/options/<video_id>")
+def download_options(video_id):
+    """List available video (with audio) and audio-only download qualities."""
+    if not VIDEO_ID.fullmatch(video_id or ""):
+        return jsonify({"error": "Invalid YouTube video ID."}), 400
+
+    fmt = _resolve_media_formats(video_id, force_refresh=False)
+    if not fmt:
+        return jsonify({"error": "Download formats are temporarily unavailable for this video."}), 502
+
+    has_ffmpeg = bool(_get_ffmpeg_exe())
+    progressive = fmt.get("progressive") or {}
+    video_mp4 = fmt.get("video_mp4") or {}
+    video_webm = fmt.get("video_webm") or {}
+    audio_m4a = fmt.get("audio_m4a")
+    audio_webm = fmt.get("audio_webm")
+    audio_size_m4a = (audio_m4a or {}).get("size") or 0
+    audio_size_webm = (audio_webm or {}).get("size") or 0
+
+    options = []
+    seen_heights = set()
+
+    # High-res & standard MP4 options (progressive first if matching, otherwise ffmpeg avc1+m4a mux)
+    for h, label, badge in [
+        (1080, "1080p Full HD", "HD"),
+        (720, "720p HD", "HD"),
+        (480, "480p SD", ""),
+        (360, "360p Standard", ""),
+        (240, "240p Data Saver", ""),
+    ]:
+        if h in progressive:
+            prog = progressive[h]
+            options.append({
+                "key": f"{h}p",
+                "label": label,
+                "badge": badge,
+                "ext": "mp4",
+                "size_bytes": prog.get("size"),
+                "kind": "video",
+            })
+            seen_heights.add(h)
+        elif has_ffmpeg and h in video_mp4 and audio_m4a:
+            vsize = video_mp4[h].get("size")
+            options.append({
+                "key": f"{h}p",
+                "label": label,
+                "badge": badge,
+                "ext": "mp4",
+                "size_bytes": (vsize + audio_size_m4a) if (vsize and audio_size_m4a) else None,
+                "kind": "video",
+            })
+            seen_heights.add(h)
+
+    # Ultra-HD 2K / 4K WebM options (if available & ffmpeg present)
+    if has_ffmpeg and audio_webm:
+        for h, label, badge in [(2160, "2160p 4K UHD", "4K"), (1440, "1440p 2K QHD", "2K")]:
+            if h in video_webm and h not in seen_heights:
+                vsize = video_webm[h].get("size")
+                options.append({
+                    "key": f"{h}p",
+                    "label": label,
+                    "badge": badge,
+                    "ext": "webm",
+                    "size_bytes": (vsize + audio_size_webm) if (vsize and audio_size_webm) else None,
+                    "kind": "video",
+                })
+                seen_heights.add(h)
+
+    # Audio-only options
+    best_audio = audio_m4a or audio_webm
+    if best_audio:
+        options.append({
+            "key": "audio_m4a" if best_audio["ext"] == "m4a" else "audio_webm",
+            "label": f"Audio Only ({best_audio['ext'].upper()})",
+            "badge": "AUDIO",
+            "ext": best_audio["ext"],
+            "size_bytes": best_audio.get("size"),
+            "kind": "audio",
+        })
+        if has_ffmpeg:
+            options.append({
+                "key": "audio_mp3",
+                "label": "Audio Only (MP3 · 192kbps)",
+                "badge": "MP3",
+                "ext": "mp3",
+                "size_bytes": None,
+                "kind": "audio",
+            })
+
+    return jsonify({
+        "id": video_id,
+        "title": fmt.get("title") or "YouTube video",
+        "author": fmt.get("author") or "",
+        "duration": fmt.get("duration"),
+        "has_ffmpeg": has_ffmpeg,
+        "options": options,
+    })
+
+
+@app.route("/api/download/<video_id>", methods=["GET", "HEAD"])
+def download_media(video_id):
+    """Download video (with audio) or audio-only file directly as attachment."""
+    if not VIDEO_ID.fullmatch(video_id or ""):
+        return jsonify({"error": "Invalid YouTube video ID."}), 400
+
+    quality = (request.args.get("quality") or "720p").strip().lower()
+    fmt = _resolve_media_formats(video_id, force_refresh=False)
+    if not fmt:
+        return jsonify({"error": "Download stream is unavailable for this video."}), 502
+
+    title = fmt.get("title") or "YouTube video"
+    progressive = fmt.get("progressive") or {}
+    video_mp4 = fmt.get("video_mp4") or {}
+    video_webm = fmt.get("video_webm") or {}
+    audio_m4a = fmt.get("audio_m4a")
+    audio_webm = fmt.get("audio_webm")
+    ffmpeg_exe = _get_ffmpeg_exe()
+
+    # Audio M4A / WebM direct download
+    if quality in ("audio", "audio_m4a", "audio_webm"):
+        best_audio = audio_m4a if (quality == "audio_m4a" or not audio_webm) else audio_webm
+        if not best_audio:
+            best_audio = audio_m4a or audio_webm
+        if not best_audio:
+            return jsonify({"error": "Audio download is unavailable."}), 502
+        disp = _build_content_disposition(title, " (Audio)", best_audio["ext"])
+
+        def _refresh_aud():
+            refreshed = _resolve_media_formats(video_id, force_refresh=True)
+            item = (refreshed or {}).get("audio_m4a") or (refreshed or {}).get("audio_webm")
+            return (item["url"], item.get("headers") or {}, item["mime"]) if item else None
+
+        return _relay_upstream_stream(
+            best_audio["url"],
+            best_audio.get("headers") or {},
+            best_audio["mime"],
+            refresh_fn=_refresh_aud,
+            content_disposition=disp,
+        )
+
+    # Audio MP3 transcode
+    if quality == "audio_mp3":
+        best_audio = audio_m4a or audio_webm
+        if not best_audio or not ffmpeg_exe:
+            return jsonify({"error": "MP3 conversion is unavailable."}), 502
+        disp = _build_content_disposition(title, " (Audio)", "mp3")
+        if request.method == "HEAD":
+            return Response(status=200, headers={
+                "Content-Type": "audio/mpeg",
+                "Content-Disposition": disp,
+            })
+
+        def _mp3_cmd(f_data):
+            aud = (f_data or {}).get("audio_m4a") or (f_data or {}).get("audio_webm")
+            if not aud:
+                return None
+            return [
+                ffmpeg_exe, "-loglevel", "error",
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", aud["url"],
+                "-vn", "-c:a", "libmp3lame", "-b:a", "192k",
+                "-f", "mp3", "pipe:1",
+            ]
+
+        return _stream_ffmpeg_mux(
+            _mp3_cmd(fmt),
+            "audio/mpeg",
+            disp,
+            retry_cmd_fn=lambda: _mp3_cmd(_resolve_media_formats(video_id, force_refresh=True)),
+        )
+
+    # Determine target height
+    req_height = _parse_height(quality)
+    if quality == "best" or not req_height:
+        available_heights = sorted({*progressive.keys(), *video_mp4.keys()}, reverse=True)
+        req_height = next((h for h in available_heights if h <= 1080), available_heights[0] if available_heights else 360)
+
+    # Pick closest available height if exact isn't present
+    if req_height in progressive:
+        prog = progressive[req_height]
+        disp = _build_content_disposition(title, f" ({req_height}p)", "mp4")
+
+        def _refresh_prog():
+            refreshed = _resolve_media_formats(video_id, force_refresh=True)
+            item = ((refreshed or {}).get("progressive") or {}).get(req_height)
+            return (item["url"], item.get("headers") or {}, "video/mp4") if item else None
+
+        return _relay_upstream_stream(
+            prog["url"], prog.get("headers") or {}, "video/mp4",
+            refresh_fn=_refresh_prog, content_disposition=disp,
+        )
+
+    # High-res WebM (1440p / 2160p)
+    if req_height >= 1440 and req_height in video_webm and audio_webm and ffmpeg_exe:
+        disp = _build_content_disposition(title, f" ({req_height}p)", "webm")
+        if request.method == "HEAD":
+            return Response(status=200, headers={"Content-Type": "video/webm", "Content-Disposition": disp})
+
+        def _webm_cmd(f_data):
+            v = ((f_data or {}).get("video_webm") or {}).get(req_height)
+            a = (f_data or {}).get("audio_webm")
+            if not v or not a:
+                return None
+            return [
+                ffmpeg_exe, "-loglevel", "error",
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", v["url"],
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", a["url"],
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "copy",
+                "-f", "webm", "pipe:1",
+            ]
+
+        return _stream_ffmpeg_mux(
+            _webm_cmd(fmt), "video/webm", disp,
+            retry_cmd_fn=lambda: _webm_cmd(_resolve_media_formats(video_id, force_refresh=True)),
+        )
+
+    # Standard / HD MP4 mux (avc1 + m4a)
+    mp4_heights = sorted(video_mp4.keys(), reverse=True)
+    chosen_h = req_height if req_height in video_mp4 else (
+        next((h for h in mp4_heights if h <= req_height), mp4_heights[0] if mp4_heights else None)
+    )
+    if chosen_h and audio_m4a and ffmpeg_exe:
+        disp = _build_content_disposition(title, f" ({chosen_h}p)", "mp4")
+        if request.method == "HEAD":
+            return Response(status=200, headers={"Content-Type": "video/mp4", "Content-Disposition": disp})
+
+        def _mp4_cmd(f_data):
+            v = ((f_data or {}).get("video_mp4") or {}).get(chosen_h)
+            a = (f_data or {}).get("audio_m4a")
+            if not v or not a:
+                return None
+            return [
+                ffmpeg_exe, "-loglevel", "error",
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", v["url"],
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", a["url"],
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "copy",
+                "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                "-f", "mp4", "pipe:1",
+            ]
+
+        return _stream_ffmpeg_mux(
+            _mp4_cmd(fmt), "video/mp4", disp,
+            retry_cmd_fn=lambda: _mp4_cmd(_resolve_media_formats(video_id, force_refresh=True)),
+        )
+
+    # Ultimate fallback: any available progressive stream
+    if progressive:
+        fb_h = sorted(progressive.keys(), reverse=True)[0]
+        prog = progressive[fb_h]
+        disp = _build_content_disposition(title, f" ({fb_h}p)", "mp4")
+        return _relay_upstream_stream(prog["url"], prog.get("headers") or {}, "video/mp4", content_disposition=disp)
+
+    return jsonify({"error": "No compatible download stream found for this video."}), 502
+
+
 @app.get("/health")
 def health():
-    return jsonify({"ok": True, "audio_stream_proxy": True})
+    return jsonify({
+        "ok": True,
+        "audio_stream_proxy": True,
+        "download_proxy": True,
+        "ffmpeg": bool(_get_ffmpeg_exe()),
+    })
 
 
 if __name__ == "__main__":

@@ -723,6 +723,25 @@
     .card-quick-btn.saved { background: var(--accent); color: var(--accent-dark); border-color: var(--accent); }
     .card-quick-btn svg { width: 15px; height: 15px; }
 
+    .card-dl-btn {
+      position: absolute;
+      top: 8px;
+      right: 46px;
+      z-index: 3;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(11, 12, 16, 0.8);
+      backdrop-filter: blur(6px);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      transition: all 0.15s;
+    }
+    .card-dl-btn:hover { background: var(--accent); color: var(--accent-dark); border-color: var(--accent); }
+    .card-dl-btn svg { width: 15px; height: 15px; }
+
     .thumb-duration {
       position: absolute;
       right: 8px;
@@ -1536,6 +1555,8 @@
     .suggestion-list .card-thumb { border-radius: 8px; }
     .suggestion-list .card-quick-btn { width: 26px; height: 26px; top: 5px; right: 5px; }
     .suggestion-list .card-quick-btn svg { width: 13px; height: 13px; }
+    .suggestion-list .card-dl-btn { width: 26px; height: 26px; top: 5px; right: 35px; }
+    .suggestion-list .card-dl-btn svg { width: 13px; height: 13px; }
     .suggestion-list .card-copy { padding: 2px; }
     .suggestion-list .card-title { font-size: 13.5px; line-height: 1.35; }
     .suggestion-list .card-meta { font-size: 12px; }
@@ -1684,6 +1705,147 @@
     .auth-modal-actions { display: flex; flex-direction: column; gap: 10px; }
     .auth-modal-actions .auth-btn { width: 100%; justify-content: center; padding: 11px 16px; font-size: 14px; }
     .auth-modal-actions .secondary { width: 100%; }
+
+    /* Download Modal (Guest + Signed-in) */
+    .dl-preview {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+      margin-bottom: 14px;
+    }
+    .dl-thumb {
+      width: 84px;
+      height: 48px;
+      border-radius: 8px;
+      object-fit: cover;
+      background: #000;
+      flex-shrink: 0;
+    }
+    .dl-preview-info { min-width: 0; flex: 1; }
+    .dl-preview-title {
+      margin: 0 0 3px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.3;
+    }
+    .dl-preview-author {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dl-access-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(181, 243, 107, 0.12);
+      color: var(--accent);
+      border: 1px solid rgba(181, 243, 107, 0.28);
+      margin-bottom: 12px;
+    }
+    .dl-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .dl-status[hidden] { display: none; }
+    .dl-status.error { color: #ff8a8a; border-color: rgba(255, 107, 107, 0.35); background: rgba(255, 107, 107, 0.08); }
+    .dl-spinner {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      border-top-color: var(--accent);
+      animation: dlSpin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes dlSpin { to { transform: rotate(360deg); } }
+    .dl-section-label {
+      margin: 12px 2px 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .dl-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .dl-option-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+    .dl-option-btn:hover { background: var(--panel-hover); border-color: var(--accent); }
+    .dl-option-btn:active { transform: scale(0.985); }
+    .dl-option-btn.started { border-color: var(--accent); background: rgba(181, 243, 107, 0.12); }
+    .dl-opt-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .dl-opt-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      background: rgba(181, 243, 107, 0.12);
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .dl-opt-icon.audio { background: rgba(96, 165, 250, 0.14); color: #7cc0ff; }
+    .dl-opt-title { font-size: 13.5px; font-weight: 700; color: var(--text); }
+    .dl-opt-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+    .dl-opt-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .dl-opt-badge {
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+    }
+    .dl-opt-badge.hd { background: rgba(181, 243, 107, 0.18); color: var(--accent); }
+    .dl-retry-btn {
+      width: 100%;
+      margin-top: 8px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-weight: 600;
+    }
 
     /* Home Feed, Continue Watching & Progress Timeline */
     .hero.compact { margin-top: 0; margin-bottom: 14px; }
@@ -2023,7 +2185,9 @@
       #watch-later-btn span,
       #fullscreen-btn span,
       #share-btn span { display: none; }
-      #audio-btn { grid-row: 3; grid-column: 1 / 21; }
+      #audio-btn { grid-row: 3; grid-column: 1 / 9; }
+      #download-btn { grid-row: 3; grid-column: 9 / 16; }
+      #cast-player-btn { grid-row: 3; grid-column: 16 / 21; }
 
       .sb-panel { padding: 10px 12px; }
       .details { padding: 14px 12px 16px; }
@@ -3928,6 +4092,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
               <span>Audio Only</span>
             </button>
+            <button id="download-btn" class="control" type="button" title="Download video or audio (Guest &amp; Signed-in)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download</span>
+            </button>
             <button id="cast-player-btn" class="control" type="button" title="Play on TV / Cast">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>
               <span>Cast</span>
@@ -4022,6 +4190,33 @@
           <button id="dismiss-auth-modal" class="secondary" type="button">Continue as Guest</button>
         </div>
       </div>
+    </section>
+  </div>
+
+  <!-- Download Video / Audio Modal (Available for Guest & Signed-in Users) -->
+  <div id="download-modal" class="modal-backdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="dl-modal-title">
+      <div class="modal-head">
+        <h2 id="dl-modal-title">Download Media</h2>
+        <button id="close-download-modal" class="close" type="button" aria-label="Close download options">×</button>
+      </div>
+      <div class="dl-access-pill">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        <span>Free for Guest &amp; Logged-in Users</span>
+      </div>
+      <div class="dl-preview">
+        <img id="dl-thumb" class="dl-thumb" src="" alt="" />
+        <div class="dl-preview-info">
+          <p id="dl-video-title" class="dl-preview-title">Loading…</p>
+          <p id="dl-video-author" class="dl-preview-author"></p>
+        </div>
+      </div>
+      <div id="dl-status" class="dl-status">
+        <span class="dl-spinner" aria-hidden="true"></span>
+        <span id="dl-status-text">Checking available qualities…</span>
+      </div>
+      <div id="dl-list" class="dl-list"></div>
+      <button id="dl-retry-btn" class="dl-retry-btn" type="button" hidden>Retry loading qualities</button>
     </section>
   </div>
 
@@ -4132,6 +4327,10 @@
         <button id="remote-share-btn" class="remote-action-pill" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
           <span>Share</span>
+        </button>
+        <button id="remote-download-btn" class="remote-action-pill" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download</span>
         </button>
       </div>
 
@@ -4545,6 +4744,21 @@
     const remoteLikeBtn = document.querySelector('#remote-like-btn');
     const remoteDislikeBtn = document.querySelector('#remote-dislike-btn');
     const remoteShareBtn = document.querySelector('#remote-share-btn');
+    const remoteDownloadBtn = document.querySelector('#remote-download-btn');
+
+    // Download Modal Elements (Guest + Logged-in)
+    const downloadBtn = document.querySelector('#download-btn');
+    const downloadModal = document.querySelector('#download-modal');
+    const closeDownloadModalBtn = document.querySelector('#close-download-modal');
+    const dlThumb = document.querySelector('#dl-thumb');
+    const dlVideoTitle = document.querySelector('#dl-video-title');
+    const dlVideoAuthor = document.querySelector('#dl-video-author');
+    const dlStatus = document.querySelector('#dl-status');
+    const dlStatusText = document.querySelector('#dl-status-text');
+    const dlList = document.querySelector('#dl-list');
+    const dlRetryBtn = document.querySelector('#dl-retry-btn');
+    let activeDownloadTarget = null;
+    let dlFetchController = null;
 
     // Remote Volume & YouTube Settings Elements
     const remoteMuteBtn = document.querySelector('#remote-mute-btn');
@@ -6357,6 +6571,19 @@
       });
     }
 
+    if (remoteDownloadBtn) {
+      remoteDownloadBtn.addEventListener('click', () => {
+        const vidId = activeRemoteSession?.videoId || video?.id;
+        if (!vidId) return;
+        openDownloadModal({
+          id: vidId,
+          title: activeRemoteSession?.title || video?.title || 'YouTube Video',
+          author: activeRemoteSession?.author || video?.author || '',
+          thumbnail: activeRemoteSession?.thumbnail || `https://i.ytimg.com/vi/${encodeURIComponent(vidId)}/hqdefault.jpg`
+        });
+      });
+    }
+
     // TV Cast Watch Stage Controls (Screenshot 1 Match)
     if (tvCastMinimizeBtn) {
       tvCastMinimizeBtn.addEventListener('click', () => {
@@ -7047,6 +7274,18 @@
       }
 
       if (kind !== 'PLAYLIST') {
+        const dlCardBtn = document.createElement('button');
+        dlCardBtn.type = 'button';
+        dlCardBtn.className = 'card-dl-btn';
+        dlCardBtn.title = 'Download video or audio';
+        dlCardBtn.setAttribute('aria-label', 'Download video or audio');
+        dlCardBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+        dlCardBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          openDownloadModal(item);
+        });
+        thumbWrap.append(dlCardBtn);
+
         const wlBtn = document.createElement('button');
         wlBtn.type = 'button';
         wlBtn.className = `card-quick-btn${isWatchLater(item.id) ? ' saved' : ''}`;
@@ -8456,6 +8695,191 @@
     watchLaterBtn.addEventListener('click', () => toggleWatchLater(video));
     subscribeBtn.addEventListener('click', () => handleSubscribeClick(video));
 
+    function formatFileSize(bytes) {
+      const n = Number(bytes || 0);
+      if (!n || n <= 0) return 'Stream size auto';
+      if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      if (n >= 1024 * 1024) return `~${(n / (1024 * 1024)).toFixed(1)} MB`;
+      return `~${Math.max(1, Math.round(n / 1024))} KB`;
+    }
+
+    function closeDownloadModal() {
+      if (dlFetchController) {
+        dlFetchController.abort();
+        dlFetchController = null;
+      }
+      if (downloadModal) downloadModal.hidden = true;
+    }
+
+    function triggerMediaDownload(videoId, qualityKey, labelText) {
+      if (!videoId) return;
+      const downloadUrl = `${API_BASE}/api/download/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(qualityKey)}`;
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.setAttribute('download', '');
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 1200);
+      showToast(`Downloading ${labelText}… Check your browser downloads`);
+    }
+
+    function renderDownloadOptions(videoId, data) {
+      if (!dlList) return;
+      dlList.replaceChildren();
+      const opts = Array.isArray(data?.options) ? data.options : [];
+      if (!opts.length) {
+        if (dlStatus && dlStatusText) {
+          dlStatus.classList.add('error');
+          const spin = dlStatus.querySelector('.dl-spinner');
+          if (spin) spin.hidden = true;
+          dlStatusText.textContent = 'No downloadable formats were found for this video.';
+          dlStatus.hidden = false;
+        }
+        return;
+      }
+
+      const videos = opts.filter(o => o.kind !== 'audio');
+      const audios = opts.filter(o => o.kind === 'audio');
+
+      const appendGroup = (heading, group) => {
+        if (!group.length) return;
+        const lbl = document.createElement('div');
+        lbl.className = 'dl-section-label';
+        lbl.textContent = heading;
+        dlList.appendChild(lbl);
+
+        for (const opt of group) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'dl-option-btn';
+
+          const left = document.createElement('div');
+          left.className = 'dl-opt-left';
+
+          const iconWrap = document.createElement('div');
+          iconWrap.className = `dl-opt-icon${opt.kind === 'audio' ? ' audio' : ''}`;
+          iconWrap.innerHTML = opt.kind === 'audio'
+            ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+            : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+
+          const textWrap = document.createElement('div');
+          const titleEl = document.createElement('div');
+          titleEl.className = 'dl-opt-title';
+          titleEl.textContent = opt.label;
+          const subEl = document.createElement('div');
+          subEl.className = 'dl-opt-sub';
+          subEl.textContent = `${String(opt.ext || 'mp4').toUpperCase()} · ${formatFileSize(opt.size_bytes)}`;
+          textWrap.append(titleEl, subEl);
+          left.append(iconWrap, textWrap);
+
+          const right = document.createElement('div');
+          right.className = 'dl-opt-right';
+          if (opt.badge) {
+            const bdg = document.createElement('span');
+            bdg.className = `dl-opt-badge${['HD', '2K', '4K'].includes(opt.badge) ? ' hd' : ''}`;
+            bdg.textContent = opt.badge;
+            right.appendChild(bdg);
+          }
+
+          btn.append(left, right);
+          btn.addEventListener('click', () => {
+            btn.classList.add('started');
+            subEl.textContent = 'Starting download… keep tab open briefly';
+            triggerMediaDownload(videoId, opt.key, opt.label);
+            setTimeout(() => {
+              btn.classList.remove('started');
+              subEl.textContent = `${String(opt.ext || 'mp4').toUpperCase()} · ${formatFileSize(opt.size_bytes)}`;
+            }, 3500);
+          });
+          dlList.appendChild(btn);
+        }
+      };
+
+      appendGroup('Video (with Audio)', videos);
+      appendGroup('Audio Only', audios);
+    }
+
+    async function openDownloadModal(targetItem = null) {
+      const item = targetItem || video;
+      if (!item?.id) {
+        showToast('Select a video first to download');
+        return;
+      }
+      activeDownloadTarget = item;
+
+      if (dlThumb) {
+        dlThumb.src = item.thumbnail || `https://i.ytimg.com/vi/${encodeURIComponent(item.id)}/hqdefault.jpg`;
+      }
+      if (dlVideoTitle) dlVideoTitle.textContent = item.title || 'YouTube Video';
+      if (dlVideoAuthor) dlVideoAuthor.textContent = item.author || '';
+      if (dlList) dlList.replaceChildren();
+      if (dlRetryBtn) dlRetryBtn.hidden = true;
+
+      if (dlStatus && dlStatusText) {
+        dlStatus.hidden = false;
+        dlStatus.classList.remove('error');
+        const spin = dlStatus.querySelector('.dl-spinner');
+        if (spin) spin.hidden = false;
+        dlStatusText.textContent = 'Fetching available video & audio qualities…';
+      }
+      if (downloadModal) downloadModal.hidden = false;
+
+      if (dlFetchController) dlFetchController.abort();
+      dlFetchController = new AbortController();
+      const myController = dlFetchController;
+
+      const coldStartTimer = setTimeout(() => {
+        if (!myController.signal.aborted && dlStatus && !dlStatus.hidden && dlStatusText) {
+          dlStatusText.textContent = 'Waking up download server (up to ~25s on first request)…';
+        }
+      }, 3500);
+
+      try {
+        const resp = await fetch(`${API_BASE}/api/download/options/${encodeURIComponent(item.id)}`, {
+          signal: myController.signal
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || 'Could not load download options.');
+        if (myController.signal.aborted) return;
+
+        if (data.title && dlVideoTitle) dlVideoTitle.textContent = data.title;
+        if (data.author && dlVideoAuthor) dlVideoAuthor.textContent = data.author;
+        if (dlStatus) dlStatus.hidden = true;
+        renderDownloadOptions(item.id, data);
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        if (dlStatus && dlStatusText) {
+          dlStatus.classList.add('error');
+          const spin = dlStatus.querySelector('.dl-spinner');
+          if (spin) spin.hidden = true;
+          dlStatusText.textContent = err?.message || 'Failed to load download options.';
+          dlStatus.hidden = false;
+        }
+        if (dlRetryBtn) dlRetryBtn.hidden = false;
+      } finally {
+        clearTimeout(coldStartTimer);
+      }
+    }
+
+    if (downloadBtn) {
+      downloadBtn.addEventListener('click', () => openDownloadModal(video));
+    }
+    if (closeDownloadModalBtn) {
+      closeDownloadModalBtn.addEventListener('click', closeDownloadModal);
+    }
+    if (downloadModal) {
+      downloadModal.addEventListener('click', e => {
+        if (e.target === downloadModal) closeDownloadModal();
+      });
+    }
+    if (dlRetryBtn) {
+      dlRetryBtn.addEventListener('click', () => {
+        if (activeDownloadTarget) openDownloadModal(activeDownloadTarget);
+      });
+    }
+
     shareBtn.addEventListener('click', async () => {
       const label = shareBtn.querySelector('span');
       const prev = label.textContent;
@@ -8969,6 +9393,7 @@
     window.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
       if (!modal.hidden) modal.hidden = true;
+      else if (downloadModal && !downloadModal.hidden) closeDownloadModal();
       else if (authModal && !authModal.hidden) closeAuthPrompt();
       else if (document.body.classList.contains('pseudo-fs')) exitFullscreen();
     });
