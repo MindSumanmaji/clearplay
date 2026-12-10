@@ -8711,18 +8711,181 @@
       if (downloadModal) downloadModal.hidden = true;
     }
 
-    function triggerMediaDownload(videoId, qualityKey, labelText) {
-      if (!videoId) return;
-      const downloadUrl = `${API_BASE}/api/download/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(qualityKey)}`;
-      const a = document.createElement('a');
-      a.href = downloadUrl;
-      a.setAttribute('download', '');
-      a.rel = 'noopener';
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => a.remove(), 1200);
-      showToast(`Downloading ${labelText}… Check your browser downloads`);
+    function submitMuxDownloadForm(fields) {
+      const formEl = document.createElement('form');
+      formEl.method = 'POST';
+      formEl.action = `${API_BASE}/api/download/mux`;
+      formEl.target = '_self';
+      formEl.style.display = 'none';
+      for (const [k, v] of Object.entries(fields)) {
+        if (!v) continue;
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = k;
+        inp.value = String(v);
+        formEl.appendChild(inp);
+      }
+      document.body.appendChild(formEl);
+      formEl.submit();
+      setTimeout(() => formEl.remove(), 1500);
+    }
+
+    function triggerMediaDownload(videoId, opt, videoTitle = 'YouTube video') {
+      if (!videoId || !opt) return;
+      if (opt._clientMux) {
+        submitMuxDownloadForm({
+          v_url: opt._vUrl || '',
+          a_url: opt._aUrl || '',
+          title: videoTitle || 'YouTube video',
+          quality: opt.key,
+          ext: opt.ext || 'mp4'
+        });
+      } else {
+        const downloadUrl = `${API_BASE}/api/download/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(opt.key)}`;
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.setAttribute('download', '');
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => a.remove(), 1200);
+      }
+      showToast(`Downloading ${opt.label}… Check your browser downloads`);
+    }
+
+    async function fetchClientInvidiousOptions(videoId, signal) {
+      const resp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}`, { signal });
+      if (!resp.ok) throw new Error('Could not load video streams.');
+      const data = await resp.json();
+      if (!data || !Array.isArray(data.adaptiveFormats)) throw new Error('No video streams returned.');
+
+      const parseHeight = val => {
+        const m = String(val || '').match(/(\d{3,4})p/);
+        return m ? Number(m[1]) : 0;
+      };
+      const safeSize = val => {
+        const n = Number(val || 0);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      };
+
+      const progressive = new Map();
+      for (const fs of (data.formatStreams || [])) {
+        const h = parseHeight(fs.resolution || fs.qualityLabel);
+        if (fs.url && h && fs.container === 'mp4') {
+          progressive.set(h, { url: fs.url, size: safeSize(fs.clen) });
+        }
+      }
+
+      let audioM4a = null;
+      let audioWebm = null;
+      const videoMp4 = new Map();
+      const videoWebm = new Map();
+
+      for (const af of data.adaptiveFormats) {
+        if (!af.url) continue;
+        const type = String(af.type || '').toLowerCase();
+        const container = String(af.container || '').toLowerCase();
+        const itag = String(af.itag || '');
+        const bitrate = Number(af.bitrate || 0);
+        const size = safeSize(af.clen);
+
+        if (type.startsWith('audio/')) {
+          const isM4a = type.includes('mp4') || container === 'm4a';
+          const item = { url: af.url, ext: isM4a ? 'm4a' : 'webm', bitrate, size, itag };
+          if (isM4a) {
+            if (!audioM4a || itag === '140' || (audioM4a.itag !== '140' && bitrate > audioM4a.bitrate)) {
+              audioM4a = item;
+            }
+          } else if (!audioWebm || itag === '251' || (audioWebm.itag !== '251' && bitrate > audioWebm.bitrate)) {
+            audioWebm = item;
+          }
+        } else if (type.startsWith('video/')) {
+          const h = parseHeight(af.qualityLabel || af.resolution);
+          if (!h || h < 144) continue;
+          if ((type.includes('mp4') || container === 'mp4') && type.includes('avc1')) {
+            const prev = videoMp4.get(h);
+            if (!prev || bitrate > prev.bitrate) videoMp4.set(h, { url: af.url, bitrate, size });
+          } else if ((type.includes('webm') || container === 'webm') && (type.includes('vp9') || type.includes('vp09'))) {
+            const prev = videoWebm.get(h);
+            if (!prev || bitrate > prev.bitrate) videoWebm.set(h, { url: af.url, bitrate, size });
+          }
+        }
+      }
+
+      const options = [];
+      const seen = new Set();
+      for (const [h, label, badge] of [
+        [1080, '1080p Full HD', 'HD'],
+        [720, '720p HD', 'HD'],
+        [480, '480p SD', ''],
+        [360, '360p Standard', ''],
+        [240, '240p Data Saver', '']
+      ]) {
+        if (progressive.has(h)) {
+          const p = progressive.get(h);
+          options.push({
+            key: `${h}p`, label, badge, ext: 'mp4', size_bytes: p.size, kind: 'video',
+            _clientMux: true, _vUrl: p.url, _aUrl: ''
+          });
+          seen.add(h);
+        } else if (videoMp4.has(h) && audioM4a) {
+          const v = videoMp4.get(h);
+          const sz = (v.size && audioM4a.size) ? (v.size + audioM4a.size) : null;
+          options.push({
+            key: `${h}p`, label, badge, ext: 'mp4', size_bytes: sz, kind: 'video',
+            _clientMux: true, _vUrl: v.url, _aUrl: audioM4a.url
+          });
+          seen.add(h);
+        }
+      }
+
+      if (audioWebm) {
+        for (const [h, label, badge] of [[2160, '2160p 4K UHD', '4K'], [1440, '1440p 2K QHD', '2K']]) {
+          if (videoWebm.has(h) && !seen.has(h)) {
+            const v = videoWebm.get(h);
+            const sz = (v.size && audioWebm.size) ? (v.size + audioWebm.size) : null;
+            options.push({
+              key: `${h}p`, label, badge, ext: 'webm', size_bytes: sz, kind: 'video',
+              _clientMux: true, _vUrl: v.url, _aUrl: audioWebm.url
+            });
+          }
+        }
+      }
+
+      const bestAud = audioM4a || audioWebm;
+      if (bestAud) {
+        options.push({
+          key: bestAud.ext === 'm4a' ? 'audio_m4a' : 'audio_webm',
+          label: `Audio Only (${bestAud.ext.toUpperCase()})`,
+          badge: 'AUDIO',
+          ext: bestAud.ext,
+          size_bytes: bestAud.size,
+          kind: 'audio',
+          _clientMux: true,
+          _vUrl: '',
+          _aUrl: bestAud.url
+        });
+        options.push({
+          key: 'audio_mp3',
+          label: 'Audio Only (MP3 · 192kbps)',
+          badge: 'MP3',
+          ext: 'mp3',
+          size_bytes: null,
+          kind: 'audio',
+          _clientMux: true,
+          _vUrl: '',
+          _aUrl: bestAud.url
+        });
+      }
+
+      if (!options.length) throw new Error('Download formats are unavailable for this video.');
+      return {
+        id: videoId,
+        title: data.title || 'YouTube Video',
+        author: data.author || '',
+        options
+      };
     }
 
     function renderDownloadOptions(videoId, data) {
@@ -8787,7 +8950,7 @@
           btn.addEventListener('click', () => {
             btn.classList.add('started');
             subEl.textContent = 'Starting download… keep tab open briefly';
-            triggerMediaDownload(videoId, opt.key, opt.label);
+            triggerMediaDownload(videoId, opt, data?.title || dlVideoTitle?.textContent || 'YouTube video');
             setTimeout(() => {
               btn.classList.remove('started');
               subEl.textContent = `${String(opt.ext || 'mp4').toUpperCase()} · ${formatFileSize(opt.size_bytes)}`;
@@ -8837,11 +9000,24 @@
       }, 3500);
 
       try {
-        const resp = await fetch(`${API_BASE}/api/download/options/${encodeURIComponent(item.id)}`, {
-          signal: myController.signal
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || 'Could not load download options.');
+        let data = null;
+        try {
+          const resp = await fetch(`${API_BASE}/api/download/options/${encodeURIComponent(item.id)}`, {
+            signal: myController.signal
+          });
+          if (resp.ok) {
+            const serverData = await resp.json();
+            if (Array.isArray(serverData?.options) && serverData.options.length) {
+              data = serverData;
+            }
+          }
+        } catch (srvErr) {
+          if (srvErr?.name === 'AbortError') throw srvErr;
+        }
+
+        if (!data) {
+          data = await fetchClientInvidiousOptions(item.id, myController.signal);
+        }
         if (myController.signal.aborted) return;
 
         if (data.title && dlVideoTitle) dlVideoTitle.textContent = data.title;

@@ -799,16 +799,24 @@ def _parse_height(label_or_height):
     return int(m.group(1)) if m else None
 
 
-def _extract_invidious_formats(video_id):
+def _extract_invidious_formats(video_id, errors=None):
     """Fetch video/audio stream URLs and metadata from Invidious API."""
     now = time.time()
     for host in _INVIDIOUS_HOSTS:
         try:
-            resp = requests.get(f"{host}/api/v1/videos/{video_id}", timeout=(4, 8))
+            resp = requests.get(
+                f"{host}/api/v1/videos/{video_id}",
+                headers=YT_WEB_HEADERS,
+                timeout=(5, 12),
+            )
             if resp.status_code != 200:
+                if errors is not None:
+                    errors.append(f"invidious:{host}:http_{resp.status_code}")
                 continue
             data = resp.json()
             if not isinstance(data, dict) or not data.get("videoId"):
+                if errors is not None:
+                    errors.append(f"invidious:{host}:bad_json")
                 continue
 
             progressive = {}
@@ -908,14 +916,19 @@ def _extract_invidious_formats(video_id):
                 "expires_at": min(now + 900, min_exp - 120),
             }
         except Exception as err:
+            if errors is not None:
+                errors.append(f"invidious:{host}:{type(err).__name__}:{str(err)[:120]}")
             log.warning("Invidious format lookup failed on %s for %s: %s", host, video_id, err)
     return None
 
 
-def _extract_ytdlp_formats(video_id):
+def _extract_ytdlp_formats(video_id, errors=None):
     """Fallback extraction via yt-dlp when Invidious is unavailable."""
     now = time.time()
-    profiles = [{"youtube": {"player_client": ["android"]}}]
+    profiles = [
+        {"youtube": {"player_client": ["android"]}},
+        {"youtube": {"player_client": ["android_vr"]}},
+    ]
     if shutil.which("node") or shutil.which("deno"):
         profiles.append(None)
 
@@ -1012,11 +1025,13 @@ def _extract_ytdlp_formats(video_id):
                 "expires_at": now + 900,
             }
         except Exception as err:
+            if errors is not None:
+                errors.append(f"ytdlp:{profile}:{type(err).__name__}:{str(err)[:120]}")
             log.warning("yt-dlp format lookup failed for %s: %s", video_id, err)
     return None
 
 
-def _resolve_media_formats(video_id, force_refresh=False):
+def _resolve_media_formats(video_id, force_refresh=False, errors=None):
     """Extract and cache downloadable video and audio formats for a YouTube video."""
     now = time.time()
     if not force_refresh:
@@ -1025,7 +1040,7 @@ def _resolve_media_formats(video_id, force_refresh=False):
             if cached and cached["expires_at"] > now:
                 return cached
 
-    entry = _extract_invidious_formats(video_id) or _extract_ytdlp_formats(video_id)
+    entry = _extract_invidious_formats(video_id, errors=errors) or _extract_ytdlp_formats(video_id, errors=errors)
     if entry:
         with _FORMAT_CACHE_LOCK:
             if len(_FORMAT_CACHE) >= _FORMAT_CACHE_MAX:
@@ -1213,9 +1228,13 @@ def download_options(video_id):
     if not VIDEO_ID.fullmatch(video_id or ""):
         return jsonify({"error": "Invalid YouTube video ID."}), 400
 
-    fmt = _resolve_media_formats(video_id, force_refresh=False)
+    errors = [] if request.args.get("debug") == "1" else None
+    fmt = _resolve_media_formats(video_id, force_refresh=False, errors=errors)
     if not fmt:
-        return jsonify({"error": "Download formats are temporarily unavailable for this video."}), 502
+        payload = {"error": "Download formats are temporarily unavailable for this video."}
+        if errors is not None:
+            payload["debug_errors"] = errors
+        return jsonify(payload), 502
 
     has_ffmpeg = bool(_get_ffmpeg_exe())
     progressive = fmt.get("progressive") or {}
@@ -1466,6 +1485,94 @@ def download_media(video_id):
         return _relay_upstream_stream(prog["url"], prog.get("headers") or {}, "video/mp4", content_disposition=disp)
 
     return jsonify({"error": "No compatible download stream found for this video."}), 502
+
+
+def _is_trusted_media_url(raw_url):
+    """Verify URL points strictly to HTTPS googlevideo.com CDN to prevent SSRF."""
+    if not raw_url or len(raw_url) > 4096:
+        return False
+    try:
+        parsed = urlparse(raw_url)
+        host = (parsed.hostname or "").lower()
+        return parsed.scheme == "https" and (host == "googlevideo.com" or host.endswith(".googlevideo.com"))
+    except Exception:
+        return False
+
+
+@app.route("/api/download/mux", methods=["POST", "GET"])
+def download_mux_direct():
+    """Mux or relay browser-resolved googlevideo.com video/audio streams."""
+    data = request.get_json(silent=True) or request.form or request.args
+    v_url = (data.get("v_url") or "").strip()
+    a_url = (data.get("a_url") or "").strip()
+    title = (data.get("title") or "YouTube video").strip()
+    quality = (data.get("quality") or "720p").strip().lower()
+    ext = (data.get("ext") or "mp4").strip().lower()
+
+    if v_url and not _is_trusted_media_url(v_url):
+        return jsonify({"error": "Invalid video stream host."}), 400
+    if a_url and not _is_trusted_media_url(a_url):
+        return jsonify({"error": "Invalid audio stream host."}), 400
+    if not v_url and not a_url:
+        return jsonify({"error": "Missing stream URL."}), 400
+
+    ffmpeg_exe = _get_ffmpeg_exe()
+
+    # Audio-only M4A / WebM direct relay
+    if quality in ("audio", "audio_m4a", "audio_webm") and a_url and not v_url:
+        out_ext = "webm" if ext == "webm" else "m4a"
+        mime = "audio/webm" if out_ext == "webm" else "audio/mp4"
+        disp = _build_content_disposition(title, " (Audio)", out_ext)
+        return _relay_upstream_stream(a_url, {}, mime, content_disposition=disp)
+
+    # Audio-only MP3 transcode
+    if quality == "audio_mp3" and a_url and ffmpeg_exe:
+        disp = _build_content_disposition(title, " (Audio)", "mp3")
+        cmd = [
+            ffmpeg_exe, "-loglevel", "error",
+            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+            "-i", a_url,
+            "-vn", "-c:a", "libmp3lame", "-b:a", "192k",
+            "-f", "mp3", "pipe:1",
+        ]
+        return _stream_ffmpeg_mux(cmd, "audio/mpeg", disp)
+
+    # Progressive single-stream MP4
+    if v_url and not a_url:
+        disp = _build_content_disposition(title, f" ({quality})", "mp4")
+        return _relay_upstream_stream(v_url, {}, "video/mp4", content_disposition=disp)
+
+    # Mux adaptive video + audio
+    if v_url and a_url and ffmpeg_exe:
+        if ext == "webm":
+            disp = _build_content_disposition(title, f" ({quality})", "webm")
+            cmd = [
+                ffmpeg_exe, "-loglevel", "error",
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", v_url,
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+                "-i", a_url,
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "copy",
+                "-f", "webm", "pipe:1",
+            ]
+            return _stream_ffmpeg_mux(cmd, "video/webm", disp)
+
+        disp = _build_content_disposition(title, f" ({quality})", "mp4")
+        cmd = [
+            ffmpeg_exe, "-loglevel", "error",
+            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+            "-i", v_url,
+            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3",
+            "-i", a_url,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "copy",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "-f", "mp4", "pipe:1",
+        ]
+        return _stream_ffmpeg_mux(cmd, "video/mp4", disp)
+
+    return jsonify({"error": "Download muxing is unavailable."}), 502
 
 
 @app.get("/health")
