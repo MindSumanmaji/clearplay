@@ -419,6 +419,201 @@ def sponsorblock(video_id):
         return jsonify({"error": "SponsorBlock is temporarily unavailable."}), 502
 
 
+_CHAPTERS_CACHE = {}
+_CHAPTERS_CACHE_LOCK = threading.Lock()
+_CHAPTERS_CACHE_MAX = 150
+
+
+def _format_timestamp(seconds):
+    sec = max(0, int(seconds or 0))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def _parse_timestamp_seconds(ts_str):
+    parts = [p for p in str(ts_str or "").strip().split(":") if p.isdigit()]
+    if len(parts) == 2:
+        return int(parts[0]) * 60 + int(parts[1])
+    if len(parts) == 3:
+        return int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])
+    return None
+
+
+def _yt_text_from_node(node):
+    if not isinstance(node, dict):
+        return ""
+    if isinstance(node.get("simpleText"), str):
+        return node["simpleText"].strip()
+    if isinstance(node.get("runs"), list):
+        return "".join(str(r.get("text") or "") for r in node["runs"] if isinstance(r, dict)).strip()
+    return ""
+
+
+def _extract_chapters_from_obj(root_obj, video_id):
+    """Extract chapter list from ytInitialData or youtubei/v1/next JSON."""
+    if not isinstance(root_obj, (dict, list)):
+        return []
+    found = []
+    seen_starts = set()
+    default_thumb = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    stack = [root_obj]
+    while stack:
+        obj = stack.pop()
+        if isinstance(obj, dict):
+            cr = obj.get("chapterRenderer") or obj.get("macroMarkersListItemRenderer")
+            if isinstance(cr, dict):
+                title = _yt_text_from_node(cr.get("title"))
+                start_ms = cr.get("timeRangeStartMillis")
+                start_sec = None
+                if start_ms is not None:
+                    try:
+                        start_sec = max(0, int(start_ms) // 1000)
+                    except (TypeError, ValueError):
+                        start_sec = None
+                if start_sec is None:
+                    t_desc = _yt_text_from_node(cr.get("timeDescription"))
+                    start_sec = _parse_timestamp_seconds(t_desc)
+                if title and start_sec is not None and start_sec not in seen_starts:
+                    thumbs = (cr.get("thumbnail") or {}).get("thumbnails") or []
+                    thumb_url = (thumbs[-1].get("url") if thumbs and isinstance(thumbs[-1], dict) else "") or default_thumb
+                    seen_starts.add(start_sec)
+                    found.append({
+                        "title": title,
+                        "start": start_sec,
+                        "timeText": _format_timestamp(start_sec),
+                        "thumbnail": thumb_url,
+                    })
+            stack.extend(obj.values())
+        elif isinstance(obj, list):
+            stack.extend(obj)
+    found.sort(key=lambda c: c["start"])
+    return found
+
+
+def _parse_chapters_from_text(raw_text, video_id):
+    """Fallback parser for YouTube descriptions with line-by-line timestamps."""
+    if not raw_text:
+        return []
+    plain = re.sub(r"<[^>]+>", "", str(raw_text))
+    default_thumb = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    line_re = re.compile(
+        r"^\s*(?:[-•*\d.)\s]{0,6})?[\[\(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\]\)]?\s*[-–—:|•]?\s*(.+?)\s*$"
+    )
+    items = []
+    seen_starts = set()
+    for line in plain.splitlines():
+        m = line_re.match(line)
+        if not m:
+            continue
+        sec = _parse_timestamp_seconds(m.group(1))
+        title = re.sub(r"^[\s\-–—:|•]+|[\s\-–—:|•]+$", "", m.group(2))
+        if sec is None or not title or len(title) > 140 or sec in seen_starts:
+            continue
+        seen_starts.add(sec)
+        items.append({
+            "title": title,
+            "start": sec,
+            "timeText": _format_timestamp(sec),
+            "thumbnail": default_thumb,
+        })
+    items.sort(key=lambda c: c["start"])
+    return items if len(items) >= 2 else []
+
+
+def _extract_chapters_from_watch_html(html, video_id):
+    if not html:
+        return []
+    m_data = re.search(r"var ytInitialData = (\{.*?\});</script>", html)
+    if m_data:
+        try:
+            chapters = _extract_chapters_from_obj(json.loads(m_data.group(1)), video_id)
+            if chapters:
+                return chapters
+        except Exception:
+            pass
+    m_desc = re.search(r'"shortDescription":"((?:\\.|[^"\\])*)"', html)
+    if m_desc:
+        try:
+            desc = json.loads(f'"{m_desc.group(1)}"')
+            chapters = _parse_chapters_from_text(desc, video_id)
+            if chapters:
+                return chapters
+        except Exception:
+            pass
+    return []
+
+
+def _resolve_video_chapters(video_id, watch_html=""):
+    """Extract and briefly cache video chapters via youtubei/next, watch HTML, or Invidious."""
+    now = time.time()
+    with _CHAPTERS_CACHE_LOCK:
+        cached = _CHAPTERS_CACHE.get(video_id)
+        if cached and cached["expires_at"] > now:
+            return cached["chapters"]
+
+    chapters = _extract_chapters_from_watch_html(watch_html, video_id)
+
+    if not chapters:
+        try:
+            nx = requests.post(
+                "https://www.youtube.com/youtubei/v1/next",
+                json={
+                    "context": {"client": {"clientName": "WEB", "clientVersion": "2.20241101.00.00"}},
+                    "videoId": video_id,
+                },
+                headers=YT_WEB_HEADERS,
+                timeout=(3, 5),
+            )
+            if nx.status_code == 200:
+                chapters = _extract_chapters_from_obj(nx.json(), video_id)
+        except Exception:
+            pass
+
+    if not chapters and not watch_html:
+        try:
+            wr = requests.get(
+                f"https://www.youtube.com/watch?v={video_id}",
+                headers=YT_WEB_HEADERS,
+                cookies=YT_WEB_COOKIES,
+                timeout=(3, 5),
+            )
+            if wr.status_code == 200:
+                chapters = _extract_chapters_from_watch_html(wr.text, video_id)
+        except Exception:
+            pass
+
+    if not chapters:
+        for host in _INVIDIOUS_HOSTS:
+            try:
+                ir = requests.get(f"{host}/api/v1/videos/{video_id}", headers=YT_WEB_HEADERS, timeout=(4, 7))
+                if ir.status_code == 200:
+                    idata = ir.json() or {}
+                    chapters = _parse_chapters_from_text(
+                        idata.get("description") or idata.get("descriptionHtml") or "",
+                        video_id,
+                    )
+                    if chapters:
+                        break
+            except Exception:
+                pass
+
+    with _CHAPTERS_CACHE_LOCK:
+        if len(_CHAPTERS_CACHE) >= _CHAPTERS_CACHE_MAX:
+            oldest = min(_CHAPTERS_CACHE, key=lambda k: _CHAPTERS_CACHE[k]["expires_at"])
+            _CHAPTERS_CACHE.pop(oldest, None)
+        _CHAPTERS_CACHE[video_id] = {"chapters": chapters, "expires_at": now + (3600 if chapters else 300)}
+    return chapters
+
+
+@app.get("/api/chapters/<video_id>")
+def video_chapters(video_id):
+    if not VIDEO_ID.fullmatch(video_id or ""):
+        return jsonify({"error": "Invalid YouTube video ID."}), 400
+    chapters = _resolve_video_chapters(video_id)
+    return jsonify({"video_id": video_id, "chapters": chapters})
+
+
 @app.get("/api/video/<video_id>")
 def video_info(video_id):
     if not VIDEO_ID.fullmatch(video_id or ""):
@@ -431,6 +626,7 @@ def video_info(video_id):
     duration = None
     view_count = None
     published = ""
+    watch_html = ""
 
     def _fetch_oembed():
         oe = requests.get(
@@ -461,6 +657,7 @@ def video_info(video_id):
             log.warning("oEmbed lookup failed for %s", video_id)
         try:
             html = wr_fut.result() or ""
+            watch_html = html
             if html:
                 m_ch = re.search(r'"channelId":"(UC[A-Za-z0-9_-]{20,30})"', html)
                 if m_ch:
@@ -512,6 +709,8 @@ def video_info(video_id):
     if not title and not channel_id:
         return jsonify({"error": "Video metadata is temporarily unavailable."}), 502
 
+    chapters = _resolve_video_chapters(video_id, watch_html=watch_html)
+
     return jsonify({
         "id": video_id,
         "title": title or "YouTube video",
@@ -522,6 +721,7 @@ def video_info(video_id):
         "view_count": view_count,
         "published": published,
         "thumbnail": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+        "chapters": chapters,
     })
 
 
