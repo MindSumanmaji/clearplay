@@ -4068,6 +4068,7 @@
               <button id="clear-history-btn" class="ghost-btn danger" type="button">🗑 Clear History</button>
             </div>
           </div>
+          <p id="history-guest-note" class="section-status" hidden style="margin-top:-6px;margin-bottom:14px;">Guest Mode · Saving your last 5 watched videos &amp; playback timeline on this device. Sign in for unlimited cloud history.</p>
           <div id="history-results" class="results"></div>
           <div id="history-empty" class="empty-state" hidden>
             <div class="empty-icon">
@@ -5131,7 +5132,26 @@
     let currentUser = null;
     let activeTab = 'home';
     let selectedSubChannel = ''; // '' means all subscribed channels
-    let userHistory = [];
+    const GUEST_HISTORY_KEY = 'clearplay_guest_history';
+    const GUEST_HISTORY_LIMIT = 5;
+
+    function readGuestHistory() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(GUEST_HISTORY_KEY) || '[]');
+        if (!Array.isArray(raw)) return [];
+        return raw.filter(x => x && typeof x.id === 'string' && x.id).slice(0, GUEST_HISTORY_LIMIT);
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function writeGuestHistory(list) {
+      try {
+        localStorage.setItem(GUEST_HISTORY_KEY, JSON.stringify((list || []).slice(0, GUEST_HISTORY_LIMIT)));
+      } catch (_) {}
+    }
+
+    let userHistory = readGuestHistory();
     let userWatchLater = [];
     let userSubs = [];
     let pendingAuthAction = null;
@@ -5194,11 +5214,20 @@
 
     async function loadUserData() {
       if (!currentUser) {
-        userHistory = [];
+        userHistory = readGuestHistory();
         userWatchLater = [];
         userSubs = [];
         homeFeedCache = null;
         actions = readActions();
+        if (video) {
+          const savedHist = userHistory.find(x => x.id === video.id);
+          if (savedHist && !savedHist.completed && (savedHist.progressSeconds || 0) >= 2 && !video._resumeApplied && !playerHasPlayed && player?.seekTo) {
+            video._resumeApplied = true;
+            player.seekTo(savedHist.progressSeconds, true);
+            showToast(`Resuming from ${formatDuration(savedHist.progressSeconds)}`);
+          }
+          await saveHistoryEntry(video);
+        }
         refreshCurrentTabView();
         updatePlayerActionButtons();
         syncAllCardBookmarkIcons();
@@ -5268,7 +5297,7 @@
     }
 
     async function saveHistoryEntry(item) {
-      if (!currentUser || !item?.id) return;
+      if (!item?.id) return;
       const prev = userHistory.find(x => x.id === item.id);
       const clean = {
         ...buildBaseVideoRecord(item, prev),
@@ -5277,11 +5306,17 @@
         watchedAt: Date.now()
       };
 
-      userHistory = [clean, ...userHistory.filter(x => x.id !== clean.id)].slice(0, 50);
-      try {
-        await setDoc(doc(db, 'users', currentUser.uid, 'history', clean.id), clean, { merge: true });
-      } catch (err) { console.error(err); }
+      const maxLimit = currentUser ? 50 : GUEST_HISTORY_LIMIT;
+      userHistory = [clean, ...userHistory.filter(x => x.id !== clean.id)].slice(0, maxLimit);
+      if (currentUser) {
+        try {
+          await setDoc(doc(db, 'users', currentUser.uid, 'history', clean.id), clean, { merge: true });
+        } catch (err) { console.error(err); }
+      } else {
+        writeGuestHistory(userHistory);
+      }
       if (activeTab === 'history') renderHistoryTab();
+      else if (activeTab === 'home' && !currentUser && !document.body.classList.contains('has-results')) renderHomeFeed();
     }
 
     let audioModeActive = false;
@@ -5344,7 +5379,7 @@
     }
 
     async function flushVideoProgress(force = false) {
-      if (!currentUser || !video?.id) return;
+      if (!video?.id) return;
       if (!audioModeActive && (!player || typeof player.getCurrentTime !== 'function')) return;
       let cur = 0;
       let dur = 0;
@@ -5377,47 +5412,67 @@
         watchedAt: Date.now()
       };
 
-      userHistory = [updated, ...userHistory.filter(x => x.id !== updated.id)].slice(0, 50);
+      const maxLimit = currentUser ? 50 : GUEST_HISTORY_LIMIT;
+      userHistory = [updated, ...userHistory.filter(x => x.id !== updated.id)].slice(0, maxLimit);
 
       const now = Date.now();
-      if (!force && now - lastProgressSyncAt < 10000) return;
+      const syncIntervalMs = currentUser ? 10000 : 3000;
+      if (!force && now - lastProgressSyncAt < syncIntervalMs) return;
       lastProgressSyncAt = now;
-      try {
-        await setDoc(doc(db, 'users', currentUser.uid, 'history', updated.id), updated, { merge: true });
-      } catch (err) { console.error(err); }
+      if (currentUser) {
+        try {
+          await setDoc(doc(db, 'users', currentUser.uid, 'history', updated.id), updated, { merge: true });
+        } catch (err) { console.error(err); }
+      } else {
+        writeGuestHistory(userHistory);
+      }
       if (activeTab === 'history') renderHistoryTab();
+      else if (activeTab === 'home' && !currentUser && force && !document.body.classList.contains('has-results')) renderHomeFeed();
     }
 
     async function dismissContinueWatching(videoId) {
-      if (!currentUser || !videoId) return;
+      if (!videoId) return;
       const existing = userHistory.find(x => x.id === videoId);
       if (existing) {
         existing.completed = true;
       }
-      try {
-        await setDoc(doc(db, 'users', currentUser.uid, 'history', videoId), { completed: true }, { merge: true });
-      } catch (err) { console.error(err); }
+      if (currentUser) {
+        try {
+          await setDoc(doc(db, 'users', currentUser.uid, 'history', videoId), { completed: true }, { merge: true });
+        } catch (err) { console.error(err); }
+      } else {
+        writeGuestHistory(userHistory);
+      }
       renderHomeFeed();
     }
 
     async function removeHistoryEntry(videoId) {
-      if (!currentUser) return;
       userHistory = userHistory.filter(x => x.id !== videoId);
       homeFeedCache = null;
-      try { await deleteDoc(doc(db, 'users', currentUser.uid, 'history', videoId)); }
-      catch (err) { console.error(err); }
+      if (currentUser) {
+        try { await deleteDoc(doc(db, 'users', currentUser.uid, 'history', videoId)); }
+        catch (err) { console.error(err); }
+      } else {
+        writeGuestHistory(userHistory);
+      }
       renderHistoryTab();
     }
 
     async function clearAllHistory() {
-      if (!currentUser || !userHistory.length) return;
-      try {
-        const batch = writeBatch(db);
-        userHistory.forEach(item => batch.delete(doc(db, 'users', currentUser.uid, 'history', item.id)));
-        await batch.commit();
+      if (!userHistory.length) return;
+      if (currentUser) {
+        try {
+          const batch = writeBatch(db);
+          userHistory.forEach(item => batch.delete(doc(db, 'users', currentUser.uid, 'history', item.id)));
+          await batch.commit();
+          userHistory = [];
+          homeFeedCache = null;
+        } catch (err) { console.error(err); }
+      } else {
         userHistory = [];
         homeFeedCache = null;
-      } catch (err) { console.error(err); }
+        writeGuestHistory([]);
+      }
       renderHistoryTab();
       showToast('Watch History cleared');
     }
@@ -7845,14 +7900,18 @@
       homeFeed.replaceChildren();
 
       if (!currentUser) {
-        homeHero?.classList.remove('compact');
+        const lastUnfinished = userHistory.find(h => !h.completed && (h.progressSeconds || 0) >= 2);
+        homeHero?.classList.toggle('compact', Boolean(lastUnfinished));
+        if (lastUnfinished) {
+          homeFeed.append(renderContinueWatchingSection(lastUnfinished));
+        }
         const card = document.createElement('div');
         card.className = 'home-guest-card';
         const copy = document.createElement('div');
         const h3 = document.createElement('h3');
         h3.textContent = 'Your personal Clearplay Home';
         const p = document.createElement('p');
-        p.textContent = 'Sign in with Google to resume videos from where you left off with timeline progress, see new subscription uploads, and get history-based suggestions.';
+        p.textContent = 'Guest Mode saves your last 5 videos & timeline locally. Sign in with Google for unlimited cloud history, subscription uploads, and personalized suggestions.';
         copy.append(h3, p);
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -8053,12 +8112,14 @@
       const grid = document.querySelector('#history-results');
       const empty = document.querySelector('#history-empty');
       const clearBtn = document.querySelector('#clear-history-btn');
+      const guestGate = document.querySelector('#history-guest-gate');
+      const histContent = document.querySelector('#history-content');
+      const guestNote = document.querySelector('#history-guest-note');
       grid.replaceChildren();
 
-      if (syncGuestGate('history')) {
-        clearBtn.hidden = true;
-        return;
-      }
+      if (guestGate) guestGate.hidden = true;
+      if (histContent) histContent.hidden = false;
+      if (guestNote) guestNote.hidden = Boolean(currentUser);
 
       clearBtn.hidden = !userHistory.length;
       if (!userHistory.length) {
@@ -8066,7 +8127,8 @@
         return;
       }
       empty.hidden = true;
-      for (const item of userHistory) {
+      const list = currentUser ? userHistory : userHistory.slice(0, GUEST_HISTORY_LIMIT);
+      for (const item of list) {
         const subExtra = item.progressSeconds >= 2 && !item.completed
           ? `Paused at ${formatDuration(item.progressSeconds)}`
           : (item.completed ? 'Watched' : '');
