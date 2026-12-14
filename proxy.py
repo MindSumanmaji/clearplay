@@ -1725,6 +1725,18 @@ def download_mux_direct():
     if not v_url and not a_url:
         return jsonify({"error": "Missing stream URL."}), 400
 
+    if (data.get("check") or "").strip() == "1":
+        probe_url = a_url or v_url
+        try:
+            probe = requests.get(probe_url, headers={"Range": "bytes=0-1"}, stream=True, timeout=(4, 6))
+            code = probe.status_code
+            probe.close()
+            if code in (200, 206):
+                return jsonify({"ok": True})
+            return jsonify({"error": f"YouTube CDN rejected server request (HTTP {code})."}), 502
+        except requests.RequestException as err:
+            return jsonify({"error": f"Server could not reach YouTube CDN: {type(err).__name__}"}), 502
+
     ffmpeg_exe = _get_ffmpeg_exe()
 
     # Audio-only M4A / WebM direct relay

@@ -9050,20 +9050,71 @@
     }
 
     async function triggerMediaDownload(videoId, opt, videoTitle = 'YouTube video') {
-      if (!videoId || !opt) return;
+      if (!videoId || !opt) return false;
+      const showDlError = msg => {
+        if (dlStatus && dlStatusText) {
+          dlStatus.hidden = false;
+          dlStatus.classList.add('error');
+          const spin = dlStatus.querySelector('.dl-spinner');
+          if (spin) spin.hidden = true;
+          dlStatusText.textContent = msg;
+        }
+        showToast(msg);
+      };
+
       if (opt._clientMux) {
+        let serverOk = false;
+        let serverErrMsg = '';
+        const checkCtrl = new AbortController();
+        const checkTimer = setTimeout(() => checkCtrl.abort(), 12000);
         try {
-          const probe = await fetch(`${API_BASE}/api/download/mux`, { method: 'POST' });
-          if (probe.status === 405 || probe.status === 404) {
-            if (opt.kind === 'audio' && opt._aUrl) {
-              window.open(opt._aUrl, '_blank', 'noopener');
-              showToast(`Opening ${opt.label} stream while server finishes updating…`);
-              return;
-            }
-            showToast('Download server is still finishing update — retry in 1-2 minutes');
-            return;
+          const checkBody = new URLSearchParams({
+            v_url: opt._vUrl || '',
+            a_url: opt._aUrl || '',
+            title: videoTitle || 'YouTube video',
+            quality: opt.key,
+            ext: opt.ext || 'mp4',
+            check: '1'
+          });
+          const probe = await fetch(`${API_BASE}/api/download/mux`, {
+            method: 'POST',
+            body: checkBody,
+            signal: checkCtrl.signal
+          });
+          if (probe.ok) {
+            serverOk = true;
+            checkCtrl.abort();
+          } else {
+            try {
+              const errJson = await probe.json();
+              serverErrMsg = errJson?.error || '';
+            } catch (_) {}
           }
-        } catch (_) {}
+        } catch (err) {
+          serverErrMsg = err?.name === 'AbortError' ? 'Download server timed out.' : (err?.message || '');
+        } finally {
+          clearTimeout(checkTimer);
+        }
+
+        if (!serverOk) {
+          if (opt.kind === 'audio' && opt._aUrl && opt.key !== 'audio_mp3') {
+            window.open(opt._aUrl, '_blank', 'noopener');
+            showToast('Cloud server blocked by YouTube — opened direct audio (tap ⋮ → Download)');
+            return true;
+          }
+          if (opt.kind === 'video' && opt._vUrl && !opt._aUrl) {
+            window.open(opt._vUrl, '_blank', 'noopener');
+            showToast('Cloud server blocked by YouTube — opened direct video (tap ⋮ → Download)');
+            return true;
+          }
+          showDlError(
+            serverErrMsg && serverErrMsg.includes('rejected')
+              ? 'YouTube CDN blocked the cloud server (403) from merging HD Video + Audio. Try Audio Only (M4A) direct download below, or run Clearplay locally on PC for full MP4 downloads.'
+              : 'Cloud server is blocked by YouTube CDN (403) for Video+Audio merging. Try Audio Only (M4A) below or run Clearplay locally on PC.'
+          );
+          return false;
+        }
+
         submitMuxDownloadForm({
           v_url: opt._vUrl || '',
           a_url: opt._aUrl || '',
@@ -9073,6 +9124,16 @@
         });
       } else {
         const downloadUrl = `${API_BASE}/api/download/${encodeURIComponent(videoId)}?quality=${encodeURIComponent(opt.key)}`;
+        try {
+          const headResp = await fetch(downloadUrl, { method: 'HEAD' });
+          if (!headResp.ok) {
+            showDlError('Download server could not fetch this stream (HTTP ' + headResp.status + ').');
+            return false;
+          }
+        } catch (_) {
+          showDlError('Download server is unreachable right now.');
+          return false;
+        }
         const a = document.createElement('a');
         a.href = downloadUrl;
         a.setAttribute('download', '');
@@ -9083,6 +9144,7 @@
         setTimeout(() => a.remove(), 1200);
       }
       showToast(`Downloading ${opt.label}… Check your browser downloads`);
+      return true;
     }
 
     const invidiousVideoCache = new Map();
@@ -9425,14 +9487,17 @@
           }
 
           btn.append(left, right);
-          btn.addEventListener('click', () => {
+          btn.addEventListener('click', async () => {
             btn.classList.add('started');
-            subEl.textContent = 'Starting download… keep tab open briefly';
-            triggerMediaDownload(videoId, opt, data?.title || dlVideoTitle?.textContent || 'YouTube video');
+            subEl.textContent = 'Checking download stream…';
+            const ok = await triggerMediaDownload(videoId, opt, data?.title || dlVideoTitle?.textContent || 'YouTube video');
+            if (ok) {
+              subEl.textContent = 'Download started… keep tab open briefly';
+            }
             setTimeout(() => {
               btn.classList.remove('started');
               subEl.textContent = `${String(opt.ext || 'mp4').toUpperCase()} · ${formatFileSize(opt.size_bytes)}`;
-            }, 3500);
+            }, ok ? 3500 : 1200);
           });
           dlList.appendChild(btn);
         }
