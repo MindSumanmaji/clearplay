@@ -5061,6 +5061,32 @@
     let networkDevicesUnsubscribe = null;
     let discoveredDevices = [];
     let lastExecutedCmdId = null;
+    try {
+      lastExecutedCmdId = localStorage.getItem('clearplay_last_cmd_id') || null;
+    } catch (_) {}
+
+    function rememberExecutedCommand(cmdId) {
+      if (!cmdId) return;
+      lastExecutedCmdId = cmdId;
+      try { localStorage.setItem('clearplay_last_cmd_id', cmdId); } catch (_) {}
+    }
+
+    function isRemoteCommandFresh(cmd, maxAgeMs = 90000) {
+      if (!cmd?.commandId) return false;
+      const rawTs = cmd.sentAt != null ? cmd.sentAt : String(cmd.commandId).split('-')[0];
+      const ts = Number(rawTs);
+      if (!Number.isFinite(ts) || ts <= 0) return false;
+      const age = Date.now() - ts;
+      return age >= -300000 && age <= maxAgeMs;
+    }
+
+    function tryExecuteRemoteCommand(cmd) {
+      if (!cmd?.commandId || cmd.commandId === lastExecutedCmdId) return false;
+      rememberExecutedCommand(cmd.commandId);
+      if (!isRemoteCommandFresh(cmd)) return false;
+      executeRemoteCommand(cmd);
+      return true;
+    }
     let dismissedSessionVideoId = null;
     let isSeekingRemote = false;
     let lastBroadcastTime = 0;
@@ -5913,6 +5939,7 @@
 
       const cmd = {
         commandId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        sentAt: Date.now(),
         fromDeviceId: myDeviceId,
         fromDeviceName: myDeviceName,
         targetDeviceId: targetRoom,
@@ -5950,6 +5977,7 @@
 
       const cmd = {
         commandId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        sentAt: Date.now(),
         fromDeviceId: myDeviceId,
         fromDeviceName: myDeviceName,
         targetDeviceId: targetRoom,
@@ -6210,9 +6238,11 @@
         onSnapshot(doc(db, 'connect_rooms', myDeviceId), snap => {
           if (!snap.exists()) return;
           const data = snap.data();
-          if (data?.command && data.command.commandId && data.command.commandId !== lastExecutedCmdId) {
-            lastExecutedCmdId = data.command.commandId;
-            executeRemoteCommand(data.command);
+          if (data?.command?.commandId) {
+            const ran = tryExecuteRemoteCommand(data.command);
+            if (!ran && !isRemoteCommandFresh(data.command)) {
+              setDoc(doc(db, 'connect_rooms', myDeviceId), { command: null }, { merge: true }).catch(() => {});
+            }
           }
         }, err => console.warn('TV room listener error:', err));
       } catch (err) {
@@ -6349,10 +6379,7 @@
                          data.command.targetDeviceId === 'any_tv' ||
                          (myDeviceType === 'tv' && data.command.fromDeviceId !== myDeviceId);
         if (isTarget && data.command.fromDeviceId !== myDeviceId) {
-          if (data.command.commandId && data.command.commandId !== lastExecutedCmdId) {
-            lastExecutedCmdId = data.command.commandId;
-            executeRemoteCommand(data.command);
-          }
+          tryExecuteRemoteCommand(data.command);
         }
       }
 
