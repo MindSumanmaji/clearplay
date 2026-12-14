@@ -8996,15 +8996,40 @@
 
     const invidiousVideoCache = new Map();
     const invidiousInFlight = new Map();
+    let activeAudioQualityLabel = '';
 
-    function extractBestAudioUrl(data) {
+    function extractBestAudioStream(data) {
       const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
-      const itag140 = formats.find(f => String(f.itag || '') === '140' && f.url);
-      if (itag140) return itag140.url;
-      const mp4Aud = formats.find(f => String(f.type || '').toLowerCase().includes('audio/mp4') && f.url);
-      if (mp4Aud) return mp4Aud.url;
-      const anyAud = formats.find(f => String(f.type || '').toLowerCase().startsWith('audio/') && f.url);
-      return anyAud?.url || '';
+      const canPlayOpus = Boolean(audioPlayer?.canPlayType?.('audio/webm; codecs="opus"'));
+      const canPlayMp4 = Boolean(audioPlayer?.canPlayType?.('audio/mp4; codecs="mp4a.40.2"') || true);
+
+      const candidates = formats
+        .filter(f => f?.url && String(f.type || '').toLowerCase().startsWith('audio/'))
+        .map(f => {
+          const type = String(f.type || '').toLowerCase();
+          const itag = String(f.itag || '');
+          const bitrate = Number(f.bitrate || 0);
+          const sampleRate = Number(f.audioSampleRate || 0);
+          const isOpus = type.includes('opus') || type.includes('webm');
+          const isMp4 = type.includes('mp4') || type.includes('mp4a');
+          const playable = isOpus ? canPlayOpus : (isMp4 ? canPlayMp4 : Boolean(audioPlayer?.canPlayType?.(type)));
+          // Opus delivers noticeably higher clarity per kbps than AAC; prefer itag 251 / highest bitrate
+          const score = bitrate * (isOpus ? 1.15 : 1.0) + (itag === '251' ? 25000 : (itag === '140' ? 10000 : 0));
+          return { f, type, itag, bitrate, sampleRate, isOpus, isMp4, playable, score };
+        })
+        .filter(item => item.playable);
+
+      if (!candidates.length) return null;
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+      const kbps = best.bitrate ? Math.round(best.bitrate / 1000) : 0;
+      const khz = best.sampleRate ? (best.sampleRate / 1000).toFixed(best.sampleRate % 1000 === 0 ? 0 : 1) : '';
+      const codecName = best.isOpus ? 'HD Opus' : (best.isMp4 ? 'AAC' : 'Audio');
+      const details = [codecName, kbps ? `${kbps} kbps` : '', khz ? `${khz} kHz` : ''].filter(Boolean).join(' · ');
+      return {
+        url: best.f.url,
+        label: details || 'HD Audio'
+      };
     }
 
     function getCachedInvidiousEntry(videoId) {
@@ -9017,8 +9042,8 @@
       return entry;
     }
 
-    function getCachedAudioUrl(videoId) {
-      return getCachedInvidiousEntry(videoId)?.audioUrl || '';
+    function getCachedAudioStream(videoId) {
+      return getCachedInvidiousEntry(videoId)?.audioStream || null;
     }
 
     async function fetchInvidiousVideoData(videoId, signal = null, timeoutMs = 10000) {
@@ -9066,7 +9091,7 @@
         }
         invidiousVideoCache.set(videoId, {
           data,
-          audioUrl: extractBestAudioUrl(data),
+          audioStream: extractBestAudioStream(data),
           expiresAt: Date.now() + 12 * 60 * 1000
         });
         return data;
@@ -9084,15 +9109,16 @@
       fetchInvidiousVideoData(videoId, null, 8000).catch(() => {});
     }
 
-    async function resolveFastAudioUrl(videoId) {
-      const cached = getCachedAudioUrl(videoId);
-      if (cached) return cached;
+    async function resolveFastAudioStream(videoId) {
+      const cached = getCachedAudioStream(videoId);
+      if (cached?.url) return cached;
       try {
         const data = await fetchInvidiousVideoData(videoId, null, 7500);
-        const direct = extractBestAudioUrl(data);
-        if (direct) return direct;
+        const direct = extractBestAudioStream(data);
+        if (direct?.url) return direct;
       } catch (_) {}
-      return `${API_BASE}/api/audio/${encodeURIComponent(videoId)}`;
+      const codecQ = audioPlayer?.canPlayType?.('audio/webm; codecs="opus"') ? '?codec=opus' : '';
+      return { url: `${API_BASE}/api/audio/${encodeURIComponent(videoId)}${codecQ}`, label: 'HD Audio' };
     }
 
     async function fetchClientInvidiousOptions(videoId, signal) {
@@ -9888,8 +9914,10 @@
       clearInterval(poll);
       poll = setInterval(processSegments, 500);
 
-      const startAudioSrc = srcUrl => {
+      const startAudioSrc = stream => {
+        const srcUrl = typeof stream === 'string' ? stream : stream?.url;
         if (!audioModeActive || video?.id !== targetId || !srcUrl) return;
+        activeAudioQualityLabel = (typeof stream === 'object' && stream?.label) ? stream.label : '';
         audioPlayer.playbackRate = currentRate || 1;
         audioPlayer.src = srcUrl;
         audioPlayer.load();
@@ -9904,14 +9932,14 @@
         }
       };
 
-      const cachedUrl = getCachedAudioUrl(targetId);
-      if (cachedUrl) {
-        startAudioSrc(cachedUrl);
+      const cachedStream = getCachedAudioStream(targetId);
+      if (cachedStream?.url) {
+        startAudioSrc(cachedStream);
         return;
       }
 
-      const resolvedUrl = await resolveFastAudioUrl(targetId);
-      startAudioSrc(resolvedUrl);
+      const resolvedStream = await resolveFastAudioStream(targetId);
+      startAudioSrc(resolvedStream);
     }
 
     function exitAudioMode(resumeVideo = true) {
@@ -9982,7 +10010,9 @@
     audioPlayer.addEventListener('playing', () => {
       if (!audioModeActive) return;
       playerHasPlayed = true;
-      audioBadge.textContent = 'Audio Only · Background Ready';
+      audioBadge.textContent = activeAudioQualityLabel
+        ? `${activeAudioQualityLabel} · Background Ready`
+        : 'Audio Only · Background Ready';
       syncAudioPlayBtn();
       syncMediaSession();
       broadcastConnectSession(true, { isPlaying: true });
@@ -10025,15 +10055,18 @@
         audioBadge.textContent = 'Trying backup audio source…';
         try {
           if (!curSrc.includes('/api/audio/')) {
-            audioPlayer.src = `${API_BASE}/api/audio/${encodeURIComponent(failedId)}`;
+            const codecQ = audioPlayer?.canPlayType?.('audio/webm; codecs="opus"') ? '?codec=opus' : '';
+            activeAudioQualityLabel = 'Backup HD Stream';
+            audioPlayer.src = `${API_BASE}/api/audio/${encodeURIComponent(failedId)}${codecQ}`;
             audioPlayer.load();
             await audioPlayer.play().catch(() => {});
             return;
           }
           const data = await fetchInvidiousVideoData(failedId, null, 9000);
-          const direct = extractBestAudioUrl(data);
-          if (direct && audioModeActive && video?.id === failedId) {
-            audioPlayer.src = direct;
+          const direct = extractBestAudioStream(data);
+          if (direct?.url && audioModeActive && video?.id === failedId) {
+            activeAudioQualityLabel = direct.label || '';
+            audioPlayer.src = direct.url;
             audioPlayer.load();
             await audioPlayer.play().catch(() => {});
             return;

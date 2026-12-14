@@ -1404,14 +1404,23 @@ def audio_stream(video_id):
     if not VIDEO_ID.fullmatch(video_id):
         return jsonify({"error": "Invalid YouTube video ID."}), 400
 
+    prefer_opus = request.args.get("codec") == "opus"
+
+    def _pick_audio(data):
+        if not data:
+            return None
+        if prefer_opus and data.get("audio_webm"):
+            return data["audio_webm"]
+        return data.get("audio_m4a") or data.get("audio_webm")
+
     fmt = _resolve_media_formats(video_id, force_refresh=False)
-    audio = (fmt or {}).get("audio_m4a") or (fmt or {}).get("audio_webm")
+    audio = _pick_audio(fmt)
     if not audio:
         return jsonify({"error": "Audio stream is unavailable for this video."}), 502
 
     def _refresh_audio():
         refreshed = _resolve_media_formats(video_id, force_refresh=True)
-        item = (refreshed or {}).get("audio_m4a") or (refreshed or {}).get("audio_webm")
+        item = _pick_audio(refreshed)
         return (item["url"], item.get("headers") or {}, item["mime"]) if item else None
 
     return _relay_upstream_stream(
