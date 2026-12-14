@@ -8255,6 +8255,7 @@
 
       fetchSegments(item.id);
       loadChapters(item.id);
+      prefetchAudioUrl(item.id);
       if (item.playlistId) loadSuggestions(item);
       hydrateMissingVideoMeta(video).then(hydrated => {
         if (video?.id === item.id) {
@@ -8993,36 +8994,109 @@
       showToast(`Downloading ${opt.label}… Check your browser downloads`);
     }
 
-    async function fetchClientInvidiousOptions(videoId, signal) {
-      let data = null;
-      let lastErr = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-        const attemptCtrl = new AbortController();
-        const abortLink = () => attemptCtrl.abort();
-        signal?.addEventListener('abort', abortLink, { once: true });
-        const timer = setTimeout(() => attemptCtrl.abort(), 14000);
-        try {
-          const resp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}`, {
-            signal: attemptCtrl.signal
-          });
-          if (resp.ok) {
-            const parsed = await resp.json();
-            if (parsed && Array.isArray(parsed.adaptiveFormats)) {
-              data = parsed;
-              break;
-            }
-          }
-          lastErr = new Error('Could not load video streams.');
-        } catch (err) {
-          if (signal?.aborted) throw err;
-          lastErr = err;
-        } finally {
-          clearTimeout(timer);
-          signal?.removeEventListener('abort', abortLink);
-        }
+    const invidiousVideoCache = new Map();
+    const invidiousInFlight = new Map();
+
+    function extractBestAudioUrl(data) {
+      const formats = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
+      const itag140 = formats.find(f => String(f.itag || '') === '140' && f.url);
+      if (itag140) return itag140.url;
+      const mp4Aud = formats.find(f => String(f.type || '').toLowerCase().includes('audio/mp4') && f.url);
+      if (mp4Aud) return mp4Aud.url;
+      const anyAud = formats.find(f => String(f.type || '').toLowerCase().startsWith('audio/') && f.url);
+      return anyAud?.url || '';
+    }
+
+    function getCachedInvidiousEntry(videoId) {
+      const entry = invidiousVideoCache.get(videoId);
+      if (!entry) return null;
+      if (Date.now() > entry.expiresAt) {
+        invidiousVideoCache.delete(videoId);
+        return null;
       }
-      if (!data) throw (lastErr || new Error('Could not load video streams.'));
+      return entry;
+    }
+
+    function getCachedAudioUrl(videoId) {
+      return getCachedInvidiousEntry(videoId)?.audioUrl || '';
+    }
+
+    async function fetchInvidiousVideoData(videoId, signal = null, timeoutMs = 10000) {
+      const cached = getCachedInvidiousEntry(videoId);
+      if (cached) return cached.data;
+
+      if (!signal && invidiousInFlight.has(videoId)) {
+        return invidiousInFlight.get(videoId);
+      }
+
+      const runner = (async () => {
+        let data = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          const attemptCtrl = new AbortController();
+          const abortLink = () => attemptCtrl.abort();
+          signal?.addEventListener('abort', abortLink, { once: true });
+          const timer = setTimeout(() => attemptCtrl.abort(), timeoutMs);
+          try {
+            const resp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}`, {
+              signal: attemptCtrl.signal
+            });
+            if (resp.ok) {
+              const parsed = await resp.json();
+              if (parsed && Array.isArray(parsed.adaptiveFormats)) {
+                data = parsed;
+                break;
+              }
+            }
+            lastErr = new Error('Could not load video streams.');
+          } catch (err) {
+            if (signal?.aborted) throw err;
+            lastErr = err;
+          } finally {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abortLink);
+          }
+        }
+        if (!data) throw (lastErr || new Error('Could not load video streams.'));
+
+        if (invidiousVideoCache.size >= 40) {
+          const oldestKey = invidiousVideoCache.keys().next().value;
+          if (oldestKey) invidiousVideoCache.delete(oldestKey);
+        }
+        invidiousVideoCache.set(videoId, {
+          data,
+          audioUrl: extractBestAudioUrl(data),
+          expiresAt: Date.now() + 12 * 60 * 1000
+        });
+        return data;
+      })();
+
+      if (!signal) {
+        invidiousInFlight.set(videoId, runner);
+        runner.finally(() => invidiousInFlight.delete(videoId)).catch(() => {});
+      }
+      return runner;
+    }
+
+    function prefetchAudioUrl(videoId) {
+      if (!videoId || getCachedInvidiousEntry(videoId)) return;
+      fetchInvidiousVideoData(videoId, null, 8000).catch(() => {});
+    }
+
+    async function resolveFastAudioUrl(videoId) {
+      const cached = getCachedAudioUrl(videoId);
+      if (cached) return cached;
+      try {
+        const data = await fetchInvidiousVideoData(videoId, null, 7500);
+        const direct = extractBestAudioUrl(data);
+        if (direct) return direct;
+      } catch (_) {}
+      return `${API_BASE}/api/audio/${encodeURIComponent(videoId)}`;
+    }
+
+    async function fetchClientInvidiousOptions(videoId, signal) {
+      const data = await fetchInvidiousVideoData(videoId, signal, 14000);
 
       const parseHeight = val => {
         const m = String(val || '').match(/(\d{3,4})p/);
@@ -9482,17 +9556,12 @@
 
       // Client-side Invidious description timestamp fallback
       try {
-        const invResp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(videoId)}`, {
-          signal: ctrl.signal
-        });
-        if (invResp.ok) {
-          const invData = await invResp.json();
-          const parsed = parseClientChaptersFromDescription(
-            invData?.description || invData?.descriptionHtml || '',
-            videoId
-          );
-          if (parsed.length) applyChapters(parsed);
-        }
+        const invData = await fetchInvidiousVideoData(videoId, ctrl.signal, 10000);
+        const parsed = parseClientChaptersFromDescription(
+          invData?.description || invData?.descriptionHtml || '',
+          videoId
+        );
+        if (parsed.length) applyChapters(parsed);
       } catch (_) {}
     }
 
@@ -9792,8 +9861,9 @@
       } catch (_) {}
     }
 
-    function enterAudioMode(startAtOverride = null) {
+    async function enterAudioMode(startAtOverride = null) {
       if (!video?.id) return;
+      const targetId = video.id;
       if (isFullscreenActive()) exitFullscreen();
       const startSec = typeof startAtOverride === 'number'
         ? startAtOverride
@@ -9807,7 +9877,7 @@
       audioStage.hidden = false;
       audioBtn.classList.add('active');
       audioBtn.querySelector('span').textContent = 'Audio On';
-      audioBadge.textContent = 'Loading audio stream…';
+      audioBadge.textContent = 'Connecting fast audio…';
       audioSeek.value = '0';
       audioTimeCur.textContent = formatDuration(audioResumeAt) || '0:00';
       audioTimeDur.textContent = video.duration ? (formatDuration(video.duration) || '0:00') : '0:00';
@@ -9815,22 +9885,33 @@
       syncAudioStageMeta();
       syncAudioPlayBtn();
       syncMediaSession();
-
-      audioPlayer.playbackRate = currentRate || 1;
-      audioPlayer.src = `${API_BASE}/api/audio/${encodeURIComponent(video.id)}`;
-      audioPlayer.load();
       clearInterval(poll);
       poll = setInterval(processSegments, 500);
 
-      const playPromise = audioPlayer.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          if (audioModeActive) {
-            audioBadge.textContent = 'Tap Play to start background audio';
-            syncAudioPlayBtn();
-          }
-        });
+      const startAudioSrc = srcUrl => {
+        if (!audioModeActive || video?.id !== targetId || !srcUrl) return;
+        audioPlayer.playbackRate = currentRate || 1;
+        audioPlayer.src = srcUrl;
+        audioPlayer.load();
+        const playPromise = audioPlayer.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            if (audioModeActive && video?.id === targetId) {
+              audioBadge.textContent = 'Tap Play to start background audio';
+              syncAudioPlayBtn();
+            }
+          });
+        }
+      };
+
+      const cachedUrl = getCachedAudioUrl(targetId);
+      if (cachedUrl) {
+        startAudioSrc(cachedUrl);
+        return;
       }
+
+      const resolvedUrl = await resolveFastAudioUrl(targetId);
+      startAudioSrc(resolvedUrl);
     }
 
     function exitAudioMode(resumeVideo = true) {
@@ -9905,6 +9986,10 @@
       syncAudioPlayBtn();
       syncMediaSession();
       broadcastConnectSession(true, { isPlaying: true });
+      const nextTrack = (queueIndex >= 0 && queueIndex + 1 < playQueue.length)
+        ? playQueue[queueIndex + 1]
+        : currentRelatedList[0];
+      if (nextTrack?.id && nextTrack.id !== video?.id) prefetchAudioUrl(nextTrack.id);
     });
     audioPlayer.addEventListener('waiting', () => {
       if (audioModeActive) audioBadge.textContent = 'Buffering audio…';
@@ -9933,21 +10018,25 @@
     audioPlayer.addEventListener('error', async () => {
       if (!audioModeActive || !video?.id || !audioPlayer.getAttribute('src')) return;
       const failedId = video.id;
+      const curSrc = audioPlayer.getAttribute('src') || '';
       if (!audioUsingFallback) {
         audioUsingFallback = true;
+        invidiousVideoCache.delete(failedId);
         audioBadge.textContent = 'Trying backup audio source…';
         try {
-          const resp = await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(failedId)}`);
-          if (resp.ok) {
-            const data = await resp.json();
-            const fmt = (data.adaptiveFormats || []).find(f => String(f.type || '').includes('audio/mp4'))
-              || (data.adaptiveFormats || []).find(f => String(f.type || '').startsWith('audio/'));
-            if (fmt?.url && audioModeActive && video?.id === failedId) {
-              audioPlayer.src = fmt.url;
-              audioPlayer.load();
-              await audioPlayer.play().catch(() => {});
-              return;
-            }
+          if (!curSrc.includes('/api/audio/')) {
+            audioPlayer.src = `${API_BASE}/api/audio/${encodeURIComponent(failedId)}`;
+            audioPlayer.load();
+            await audioPlayer.play().catch(() => {});
+            return;
+          }
+          const data = await fetchInvidiousVideoData(failedId, null, 9000);
+          const direct = extractBestAudioUrl(data);
+          if (direct && audioModeActive && video?.id === failedId) {
+            audioPlayer.src = direct;
+            audioPlayer.load();
+            await audioPlayer.play().catch(() => {});
+            return;
           }
         } catch (_) {}
       }
