@@ -3844,7 +3844,10 @@
         radial-gradient(ellipse 75% 48% at 50% -12%, rgba(46, 242, 184, 0.12), transparent 70%),
         radial-gradient(ellipse 55% 42% at 92% 8%, rgba(56, 189, 248, 0.09), transparent 65%),
         radial-gradient(ellipse 50% 35% at 8% 75%, rgba(99, 102, 241, 0.06), transparent 70%);
-      background-attachment: fixed;
+    }
+
+    @media (min-width: 960px) {
+      body { background-attachment: fixed; }
     }
 
     h1, h2, h3, .brand, .home-section-head h2, .modal-head h2, .remote-now-playing-heading {
@@ -4144,9 +4147,11 @@
     }
 
     /* Cards & Continue Watching Spotlight */
-    .results {
-      grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
-      gap: 20px;
+    @media (min-width: 601px) {
+      .results {
+        grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+        gap: 20px;
+      }
     }
 
     .card {
@@ -4196,9 +4201,11 @@
     }
 
     /* Watch Mode Cinema Studio */
-    .watch {
-      grid-template-columns: minmax(0, 1fr) 390px;
-      gap: 24px;
+    @media (min-width: 961px) {
+      .watch {
+        grid-template-columns: minmax(0, 1fr) 390px;
+        gap: 24px;
+      }
     }
 
     .player-column {
@@ -4319,6 +4326,131 @@
       border: 0;
       color: #041d15;
       font-weight: 800;
+    }
+
+    /* ==========================================================================
+       MOBILE & TABLET RESPONSIVE OVERRIDES (Studio 2.0)
+       ========================================================================== */
+    @media (max-width: 959px) {
+      .topbar-inner { width: calc(100% - 24px); }
+      .shell {
+        width: 100%;
+        padding: 0 14px;
+        display: flex;
+        flex-direction: column;
+      }
+      .watch { grid-template-columns: 1fr; gap: 18px; }
+      .suggestion-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+      .suggestion-list .card { display: flex; flex-direction: column; padding: 0; }
+      .suggestion-list .card-thumb { border-radius: 0; }
+      .suggestion-list .card-copy { padding: 10px 12px 12px; }
+      footer { padding-bottom: 24px; }
+    }
+
+    @media (max-width: 600px) {
+      .topbar-inner { width: calc(100% - 20px); height: 56px; gap: 6px; }
+      .brand { font-size: 16.5px; gap: 7px; }
+      .brand-mark { width: 28px; height: 28px; border-radius: 9px; }
+      .brand-pill { display: none; }
+      .tv-code-chip { padding: 3px 8px; font-size: 11px; gap: 4px; }
+      .tv-code-val { font-size: 11.5px; }
+      .cast-header-btn { width: 34px; height: 34px; }
+
+      .shell { width: 100%; padding: 0 12px; }
+      main { padding: 14px 0 28px; }
+      body.watch-mode main { padding-top: 0; }
+
+      .hero { margin: 2px auto 16px; }
+      .hero-kicker { font-size: 10.5px; padding: 4px 10px; margin-bottom: 10px; gap: 6px; }
+      .hero h1 { font-size: clamp(26px, 7.2vw, 34px); margin-bottom: 8px; }
+      .intro { font-size: 13.5px; line-height: 1.5; }
+
+      .search { padding: 5px 5px 5px 12px; border-radius: 16px; gap: 6px; }
+      .search input { font-size: 16px; padding: 8px 2px; }
+      .search .primary { padding: 10px 14px; font-size: 13.5px; border-radius: 12px; }
+
+      .quick-chips {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        justify-content: flex-start;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 4px;
+        margin-bottom: 16px;
+      }
+      .quick-chips::-webkit-scrollbar { display: none; }
+      .chip { flex-shrink: 0; white-space: nowrap; font-size: 12.5px; padding: 6px 12px; }
+
+      .home-feed { gap: 22px; margin-top: 18px; }
+      .home-section-head h2, .section-head h2 { font-size: 18px; }
+      .channels-strip { -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+      .channels-strip::-webkit-scrollbar { display: none; }
+
+      .results { grid-template-columns: 1fr; gap: 14px; }
+      .card:hover { transform: none; }
+      .continue-card { grid-template-columns: 1fr; gap: 12px; padding: 12px; border-radius: 18px; }
+      .continue-title { font-size: 15.5px; }
+
+      body.watch-mode .shell { padding: 0; }
+      body.watch-mode .player-column {
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
+        border-top: 0;
+        box-shadow: none;
+      }
+      body.watch-mode .suggestions { padding: 0 12px; }
+
+      .controls { padding: 10px 12px; gap: 7px 6px; }
+      .control {
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+      }
+
+      .suggestion-list { grid-template-columns: 1fr; gap: 10px; }
+      .suggestion-list .card {
+        display: grid;
+        grid-template-columns: 136px minmax(0, 1fr);
+        padding: 6px;
+        gap: 10px;
+        border-radius: 13px;
+      }
+      .suggestion-list .card-thumb { border-radius: 9px; }
+      .suggestion-list .card-copy { padding: 2px; }
+      .suggestion-list .card-title { font-size: 13px; }
+
+      .playlist-summary { border-radius: 16px; }
+      .modal-backdrop { align-items: end; padding: 0; }
+      .modal {
+        width: 100%;
+        max-width: 100%;
+        border-radius: 22px 22px 0 0;
+        border-bottom: 0;
+        padding: 18px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+        max-height: 88dvh;
+      }
+      .remote-dialog, .yt-settings-sheet, .device-dialog { max-width: 100%; }
+
+      .tv-cast-topbar { padding: 8px 10px; gap: 6px; }
+      .tv-cast-icon-btn { width: 32px; height: 32px; }
+      .tv-cast-center-controls { gap: 22px; }
+      .tv-cast-seek-btn { width: 44px; height: 44px; }
+      .tv-cast-play-btn { width: 56px; height: 56px; }
+      .tv-cast-bottom-bar { padding: 4px 10px 8px; }
+    }
+
+    @media (max-width: 420px) {
+      .continue-resume-btn { width: 100%; justify-content: center; }
+      .chapter-row { grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
+      .chapter-row-thumb-wrap { width: 96px; }
+      .connect-banner { padding: 6px 8px; gap: 8px; }
+      .connect-action-btn { width: 32px; height: 32px; }
+    }
+
+    @media (max-height: 540px) and (orientation: landscape) {
+      body.watch-mode:not(.pip-mode):not(.pseudo-fs) .topbar,
+      body.watch-mode:not(.pip-mode):not(.pseudo-fs) .mobile-nav { display: none !important; }
+      body.watch-mode:not(.pip-mode):not(.pseudo-fs) { padding-bottom: 0; }
     }
   </style>
 </head>
