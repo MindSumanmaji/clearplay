@@ -9358,13 +9358,65 @@
       return resp;
     }
 
+    async function formatDriveApiError(resp, fallbackMsg) {
+      let msg = fallbackMsg;
+      let reason = '';
+      try {
+        const errJson = await resp.json();
+        const errObj = errJson?.error || {};
+        reason = errObj.errors?.[0]?.reason || '';
+        if (errObj.message) msg = errObj.message;
+      } catch (_) {}
+      const lower = String(msg).toLowerCase();
+      if (reason === 'accessNotConfigured' || lower.includes('drive.googleapis.com') || lower.includes('has not been used in project') || lower.includes('is disabled')) {
+        return {
+          code: 'API_DISABLED',
+          message: 'Google Drive API is disabled in your Firebase/Google Cloud project (clearplay-yt). Enable it in Cloud Console, wait 1 min, then tap Sync.'
+        };
+      }
+      if (reason === 'insufficientPermissions' || reason === 'insufficientScope' || lower.includes('insufficient') || resp.status === 401) {
+        clearCachedDriveToken();
+        syncDriveConnectionUi();
+        return {
+          code: 'NO_SCOPE',
+          message: 'Drive permission was not checked during Google Sign-In. Tap "Connect Google Drive" and make sure the Google Drive checkbox is ticked.'
+        };
+      }
+      return { code: `HTTP_${resp.status}`, message: `${fallbackMsg} (HTTP ${resp.status}: ${msg})` };
+    }
+
+    function renderDriveStatusError(errInfo) {
+      if (!driveStatusEl) return;
+      driveStatusEl.classList.add('error');
+      driveStatusEl.replaceChildren();
+      const txt = document.createElement('span');
+      txt.textContent = errInfo?.message || String(errInfo || 'Google Drive error.');
+      driveStatusEl.append(txt);
+      if (errInfo?.code === 'API_DISABLED') {
+        const br = document.createElement('br');
+        const link = document.createElement('a');
+        link.href = 'https://console.cloud.google.com/apis/library/drive.googleapis.com?project=clearplay-yt';
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'ghost-btn';
+        link.style.marginTop = '10px';
+        link.style.display = 'inline-flex';
+        link.textContent = 'Enable Google Drive API in Cloud Console ↗';
+        driveStatusEl.append(br, link);
+      }
+    }
+
     async function refreshDriveQuota() {
       const token = getCachedDriveToken();
       syncDriveConnectionUi();
       if (!token) return;
       try {
         const resp = await driveApiFetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {}, token);
-        if (!resp.ok) return;
+        if (!resp.ok) {
+          const parsedErr = await formatDriveApiError(resp, 'Could not read Drive quota');
+          if (driveQuotaUsed) driveQuotaUsed.textContent = parsedErr.code === 'API_DISABLED' ? 'Enable Google Drive API in Cloud Console' : 'Reconnect Drive to view free space';
+          return;
+        }
         const data = await resp.json();
         const q = data?.storageQuota || {};
         const usage = Number(q.usage || 0);
@@ -9385,7 +9437,12 @@
     async function ensureClearplayDriveFolder(token) {
       const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
       const listResp = await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {}, token);
-      if (!listResp.ok) throw new Error('Could not access Google Drive folders.');
+      if (!listResp.ok) {
+        const errInfo = await formatDriveApiError(listResp, 'Could not access Google Drive folders');
+        const err = new Error(errInfo.message);
+        err._driveInfo = errInfo;
+        throw err;
+      }
       const listJson = await listResp.json();
       if (listJson.files?.[0]?.id) return listJson.files[0].id;
 
@@ -9394,7 +9451,12 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
       }, token);
-      if (!createResp.ok) throw new Error('Could not create Clearplay Uploads folder in Google Drive.');
+      if (!createResp.ok) {
+        const errInfo = await formatDriveApiError(createResp, 'Could not create Clearplay Uploads folder in Google Drive');
+        const err = new Error(errInfo.message);
+        err._driveInfo = errInfo;
+        throw err;
+      }
       const created = await createResp.json();
       return created.id;
     }
@@ -9614,10 +9676,7 @@
           showToast('Upload cancelled.');
         } else {
           showToast(err?.message || 'Drive upload failed.');
-          if (driveStatusEl) {
-            driveStatusEl.textContent = err?.message || 'Drive upload failed.';
-            driveStatusEl.classList.add('error');
-          }
+          renderDriveStatusError(err?._driveInfo || { message: err?.message || 'Drive upload failed.' });
         }
       } finally {
         if (driveFileInput) driveFileInput.value = '';
@@ -9672,10 +9731,7 @@
         await refreshDriveQuota();
         renderDriveTab();
       } catch (err) {
-        if (driveStatusEl) {
-          driveStatusEl.textContent = err?.message || 'Could not sync Google Drive.';
-          driveStatusEl.classList.add('error');
-        }
+        renderDriveStatusError(err?._driveInfo || { message: err?.message || 'Could not sync Google Drive.' });
       }
     }
 
