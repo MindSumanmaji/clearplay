@@ -4328,6 +4328,209 @@
       font-weight: 800;
     }
 
+    /* Drive Native Video Player & My Drive Tab */
+    .player-frame video.drive-video-el {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      object-fit: contain;
+      transition: transform 0.22s ease;
+      transform-origin: center center;
+    }
+    .player-frame.fill-mode .player-embed-slot video.drive-video-el {
+      transform: scale(var(--player-fill-scale, 1.34));
+    }
+
+    .drive-storage-card {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      border-radius: 18px;
+      background: rgba(16, 21, 34, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .drive-storage-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .drive-storage-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .drive-status-pill {
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+    }
+    .drive-status-pill.connected {
+      background: rgba(46, 242, 184, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(46, 242, 184, 0.3);
+    }
+    .drive-quota-bar {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .drive-quota-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.3s ease;
+    }
+    .drive-quota-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      flex-wrap: wrap;
+    }
+
+    .drive-upload-zone {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 10px;
+      padding: 28px 20px;
+      margin-bottom: 20px;
+      border-radius: 20px;
+      border: 1.5px dashed rgba(46, 242, 184, 0.35);
+      background: linear-gradient(135deg, rgba(46, 242, 184, 0.06), rgba(56, 189, 248, 0.04));
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s, transform 0.15s;
+    }
+    .drive-upload-zone:hover, .drive-upload-zone.dragover {
+      border-color: var(--accent);
+      background: linear-gradient(135deg, rgba(46, 242, 184, 0.12), rgba(56, 189, 248, 0.08));
+    }
+    .drive-upload-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      background: rgba(46, 242, 184, 0.15);
+      color: var(--accent);
+    }
+    .drive-upload-zone h3 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .drive-upload-zone p {
+      margin: 0;
+      max-width: 520px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .drive-progress-card {
+      padding: 16px 18px;
+      margin-bottom: 20px;
+      border-radius: 18px;
+      background: rgba(16, 21, 34, 0.92);
+      border: 1px solid rgba(46, 242, 184, 0.36);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .drive-progress-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .drive-progress-name {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .drive-progress-pct {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .drive-progress-bar {
+      width: 100%;
+      height: 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+    .drive-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #5efce8, #2ef2b8, #38bdf8);
+      transition: width 0.2s linear;
+    }
+    .drive-progress-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      flex-wrap: wrap;
+    }
+
+    .card-badge.drive {
+      background: rgba(56, 189, 248, 0.92);
+      color: #031926;
+      border-color: transparent;
+    }
+    .card-delete-drive-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      z-index: 3;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(11, 12, 16, 0.82);
+      backdrop-filter: blur(6px);
+      color: #ff9f9f;
+      display: grid;
+      place-items: center;
+      transition: all 0.15s;
+    }
+    .card-delete-drive-btn:hover {
+      background: rgba(239, 68, 68, 0.9);
+      color: #fff;
+      border-color: #ef4444;
+    }
+    .card-delete-drive-btn svg { width: 15px; height: 15px; }
+
+    .mobile-nav-grid { grid-template-columns: repeat(5, 1fr); }
+
     /* ==========================================================================
        MOBILE & TABLET RESPONSIVE OVERRIDES (Studio 2.0)
        ========================================================================== */
@@ -4440,6 +4643,8 @@
     }
 
     @media (max-width: 420px) {
+      .m-tab { font-size: 10px; padding: 6px 2px; gap: 2px; }
+      .m-tab svg { width: 18px; height: 18px; }
       .continue-resume-btn { width: 100%; justify-content: center; }
       .chapter-row { grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
       .chapter-row-thumb-wrap { width: 96px; }
@@ -4515,6 +4720,10 @@
       <button class="nav-tab" data-tab="watchlater" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
         <span>Watch Later</span>
+      </button>
+      <button class="nav-tab" data-tab="drive" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>My Drive</span>
       </button>
       <div class="rail-foot">
         <div class="rail-foot-badge">
@@ -4646,6 +4855,78 @@
             <h3>No videos in Watch Later</h3>
             <p>Click the bookmark button on any video card or below the video player to save it for later.</p>
             <button type="button" class="primary" data-goto="home">Browse Videos</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MY DRIVE VIDEOS TAB -->
+      <section id="view-drive" class="tab-view" hidden>
+        <div id="drive-guest-gate" class="empty-state" hidden>
+          <div class="empty-icon">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <h3>Sign in to use Google Drive Cinema</h3>
+          <p>Sign in with your Google account to upload large videos (5–15 GB) to your own <strong>15 GB free Google Drive</strong>, watch on any device in original quality, and delete anytime.</p>
+          <button type="button" class="auth-btn gate-signin">Sign in with Google</button>
+        </div>
+
+        <div id="drive-content" hidden>
+          <div class="section-head">
+            <h2>My Drive Videos</h2>
+            <div class="section-actions">
+              <button id="drive-connect-btn" class="ghost-btn" type="button">🔗 Connect Google Drive</button>
+              <button id="drive-refresh-btn" class="ghost-btn" type="button">↻ Sync</button>
+            </div>
+          </div>
+
+          <div class="drive-storage-card">
+            <div class="drive-storage-top">
+              <div class="drive-storage-title">
+                <span>Google Drive Storage (Original Quality)</span>
+              </div>
+              <span id="drive-status-pill" class="drive-status-pill">Not connected</span>
+            </div>
+            <div class="drive-quota-bar">
+              <div id="drive-quota-fill" class="drive-quota-fill"></div>
+            </div>
+            <div class="drive-quota-meta">
+              <span id="drive-quota-used">Connect Google Drive to view free space</span>
+              <span id="drive-quota-free">15 GB free per Google account</span>
+            </div>
+          </div>
+
+          <div id="drive-upload-zone" class="drive-upload-zone" role="button" tabindex="0">
+            <input id="drive-file-input" type="file" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v" hidden />
+            <div class="drive-upload-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <h3>Upload any video in original quality</h3>
+            <p>Supports large 5–15 GB files via chunked Resumable Upload directly to your Google Drive. No compression — watch on phone, PC, or TV and delete after watching to free space.</p>
+            <button id="drive-pick-btn" class="primary" type="button">Choose Video File</button>
+          </div>
+
+          <div id="drive-progress-card" class="drive-progress-card" hidden>
+            <div class="drive-progress-head">
+              <p id="drive-progress-name" class="drive-progress-name">Uploading…</p>
+              <span id="drive-progress-pct" class="drive-progress-pct">0%</span>
+            </div>
+            <div class="drive-progress-bar">
+              <div id="drive-progress-fill" class="drive-progress-fill"></div>
+            </div>
+            <div class="drive-progress-foot">
+              <span id="drive-progress-detail">Preparing upload…</span>
+              <button id="drive-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+            </div>
+          </div>
+
+          <div id="drive-status" class="status"></div>
+          <div id="drive-results" class="results"></div>
+          <div id="drive-empty" class="empty-state" hidden>
+            <div class="empty-icon">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            </div>
+            <h3>No uploaded videos yet</h3>
+            <p>Choose a video above to upload it to your Google Drive in untouched original quality.</p>
           </div>
         </div>
       </section>
@@ -4882,6 +5163,10 @@
       <button class="m-tab" data-tab="watchlater" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
         <span>Saved</span>
+      </button>
+      <button class="m-tab" data-tab="drive" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>Drive</span>
       </button>
     </div>
   </nav>
@@ -5869,6 +6154,9 @@
 
         const subSnap = await getDocs(fsQuery(collection(db, 'users', uid, 'subscriptions'), orderBy('subscribedAt', 'desc'), limit(50)));
         userSubs = subSnap.docs.map(d => d.data());
+
+        const driveSnap = await getDocs(fsQuery(collection(db, 'users', uid, 'driveVideos'), orderBy('createdAt', 'desc'), limit(100)));
+        userDriveVideos = driveSnap.docs.map(d => d.data());
       } catch (err) {
         console.error('Firestore load error:', err);
         showToast('Could not sync cloud data.');
@@ -5911,7 +6199,13 @@
         published: item.published || prev?.published || '',
         published_text: item.published_text || prev?.published_text || '',
         thumbnail: item.thumbnail || prev?.thumbnail || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-        playlistId: item.playlistId || prev?.playlistId || ''
+        playlistId: item.playlistId || prev?.playlistId || '',
+        source: item.source || prev?.source || '',
+        driveFileId: item.driveFileId || prev?.driveFileId || '',
+        mimeType: item.mimeType || prev?.mimeType || '',
+        sizeBytes: item.sizeBytes ?? prev?.sizeBytes ?? null,
+        width: item.width ?? prev?.width ?? null,
+        height: item.height ?? prev?.height ?? null
       };
     }
 
@@ -5982,19 +6276,23 @@
       broadcastConnectSession(true, { currentTime: target });
     }
 
+    function getYtPlayerStateEnum() {
+      return window.YT?.PlayerState || { UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 };
+    }
+
     function isAnyPlaying() {
       if (audioModeActive) return Boolean(audioPlayer && !audioPlayer.paused && !audioPlayer.ended);
-      return player?.getPlayerState?.() === window.YT?.PlayerState?.PLAYING;
+      return player?.getPlayerState?.() === getYtPlayerStateEnum().PLAYING;
     }
 
     function isAnyPaused() {
       if (audioModeActive) return Boolean(audioPlayer && audioPlayer.paused && !audioPlayer.ended);
-      return player?.getPlayerState?.() === window.YT?.PlayerState?.PAUSED;
+      return player?.getPlayerState?.() === getYtPlayerStateEnum().PAUSED;
     }
 
     function isAnyEnded() {
       if (audioModeActive) return Boolean(audioPlayer?.ended);
-      return player?.getPlayerState?.() === window.YT?.PlayerState?.ENDED;
+      return player?.getPlayerState?.() === getYtPlayerStateEnum().ENDED;
     }
 
     async function flushVideoProgress(force = false) {
@@ -6226,6 +6524,8 @@
     document.querySelectorAll('.gate-signin').forEach(b => b.addEventListener('click', triggerGoogleLogin));
     signoutBtn.addEventListener('click', async () => {
       pendingAuthAction = null;
+      clearCachedDriveToken();
+      userDriveVideos = [];
       initConnectSync(null);
       await signOut(auth);
       showToast('Signed out (Guest Mode)');
@@ -6678,6 +6978,16 @@
         return;
       }
 
+      let driveStreamUrl = item.driveStreamUrl || '';
+      if ((item.source === 'drive' || item.driveFileId) && !driveStreamUrl) {
+        try {
+          driveStreamUrl = await resolveDrivePlayableUrl(item, { forTvCast: true });
+        } catch (err) {
+          showToast(err?.message || 'Connect Google Drive first to cast Drive videos.');
+          return;
+        }
+      }
+
       const cmd = {
         commandId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sentAt: Date.now(),
@@ -6690,7 +7000,11 @@
         author: item.author || '',
         thumbnail: item.thumbnail || `https://i.ytimg.com/vi/${encodeURIComponent(item.id)}/hqdefault.jpg`,
         duration: item.duration || 0,
-        seekTo: item.resumeAt || 0
+        seekTo: item.resumeAt || 0,
+        source: item.source || (item.driveFileId ? 'drive' : ''),
+        driveFileId: item.driveFileId || '',
+        driveStreamUrl: driveStreamUrl,
+        mimeType: item.mimeType || ''
       };
 
       try {
@@ -6861,6 +7175,22 @@
         case 'load':
           if (cmd.videoId) {
             console.log('[Clearplay Connect] Executing load command on TV:', cmd.videoId);
+            if (cmd.source === 'drive' || cmd.driveStreamUrl) {
+              loadPlayer({
+                id: cmd.videoId,
+                title: cmd.title || 'Drive Video',
+                author: cmd.author || 'My Google Drive',
+                thumbnail: cmd.thumbnail || '',
+                duration: cmd.duration || 0,
+                resumeAt: cmd.seekTo || 0,
+                source: 'drive',
+                driveFileId: cmd.driveFileId || '',
+                driveStreamUrl: cmd.driveStreamUrl || '',
+                mimeType: cmd.mimeType || 'video/mp4'
+              }, { autoplay: true });
+              showToast('Playing Drive video on TV');
+              return;
+            }
             try {
               if (player && typeof player.loadVideoById === 'function') {
                 video = {
@@ -8086,6 +8416,7 @@
       } else if (activeTab === 'subscriptions') renderSubscriptionsTab();
       else if (activeTab === 'history') renderHistoryTab();
       else if (activeTab === 'watchlater') renderWatchLaterTab();
+      else if (activeTab === 'drive') renderDriveTab();
     }
 
     document.querySelectorAll('.nav-tab, .m-tab').forEach(btn => {
@@ -8917,6 +9248,762 @@
       }
     }
 
+    // ==================== GOOGLE DRIVE PERSONAL CINEMA (5-15 GB ORIGINAL QUALITY) ====================
+
+    const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+    const DRIVE_FOLDER_NAME = 'Clearplay Uploads';
+    const DRIVE_CHUNK_BYTES = 8 * 1024 * 1024;
+    let userDriveVideos = [];
+    let activeDriveUploadXhr = null;
+    let driveUploadCancelled = false;
+
+    const driveGuestGate = document.querySelector('#drive-guest-gate');
+    const driveContent = document.querySelector('#drive-content');
+    const driveConnectBtn = document.querySelector('#drive-connect-btn');
+    const driveRefreshBtn = document.querySelector('#drive-refresh-btn');
+    const driveStatusPill = document.querySelector('#drive-status-pill');
+    const driveQuotaFill = document.querySelector('#drive-quota-fill');
+    const driveQuotaUsed = document.querySelector('#drive-quota-used');
+    const driveQuotaFree = document.querySelector('#drive-quota-free');
+    const driveUploadZone = document.querySelector('#drive-upload-zone');
+    const driveFileInput = document.querySelector('#drive-file-input');
+    const drivePickBtn = document.querySelector('#drive-pick-btn');
+    const driveProgressCard = document.querySelector('#drive-progress-card');
+    const driveProgressName = document.querySelector('#drive-progress-name');
+    const driveProgressPct = document.querySelector('#drive-progress-pct');
+    const driveProgressFill = document.querySelector('#drive-progress-fill');
+    const driveProgressDetail = document.querySelector('#drive-progress-detail');
+    const driveCancelBtn = document.querySelector('#drive-cancel-btn');
+    const driveStatusEl = document.querySelector('#drive-status');
+    const driveResultsEl = document.querySelector('#drive-results');
+    const driveEmptyEl = document.querySelector('#drive-empty');
+
+    function getDriveTokenStorageKey() {
+      return currentUser?.uid ? `clearplay_drive_tok_${currentUser.uid}` : '';
+    }
+
+    function getCachedDriveToken() {
+      const key = getDriveTokenStorageKey();
+      if (!key) return '';
+      try {
+        const raw = JSON.parse(sessionStorage.getItem(key) || 'null');
+        if (raw?.token && raw.expiresAt > Date.now() + 30000) return raw.token;
+      } catch (_) {}
+      return '';
+    }
+
+    function setCachedDriveToken(token, ttlMs = 50 * 60 * 1000) {
+      const key = getDriveTokenStorageKey();
+      if (!key || !token) return;
+      try {
+        sessionStorage.setItem(key, JSON.stringify({ token, expiresAt: Date.now() + ttlMs }));
+      } catch (_) {}
+    }
+
+    function clearCachedDriveToken() {
+      try {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith('clearplay_drive_tok_')) sessionStorage.removeItem(k);
+        }
+        navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_DRIVE_STREAMS' });
+      } catch (_) {}
+    }
+
+    function syncDriveConnectionUi() {
+      const token = getCachedDriveToken();
+      if (driveStatusPill) {
+        driveStatusPill.textContent = token ? 'Connected' : 'Reconnect needed';
+        driveStatusPill.classList.toggle('connected', Boolean(token));
+      }
+      if (driveConnectBtn) {
+        driveConnectBtn.textContent = token ? '✓ Drive Connected' : '🔗 Connect Google Drive';
+      }
+    }
+
+    async function connectGoogleDrive() {
+      const provider = new GoogleAuthProvider();
+      provider.addScope(DRIVE_SCOPE);
+      provider.setCustomParameters({ prompt: 'consent select_account' });
+      const res = await signInWithPopup(auth, provider);
+      const cred = GoogleAuthProvider.credentialFromResult(res);
+      const token = cred?.accessToken || '';
+      if (!token) throw new Error('Google Drive permission was not granted.');
+      setCachedDriveToken(token);
+      syncDriveConnectionUi();
+      return token;
+    }
+
+    async function ensureDriveToken({ interactive = false } = {}) {
+      if (!currentUser) {
+        if (interactive) openAuthPrompt('Sign in with Google to upload and stream videos from your Google Drive.');
+        throw new Error('Sign in with Google required.');
+      }
+      const existing = getCachedDriveToken();
+      if (existing) return existing;
+      if (!interactive) return '';
+      return await connectGoogleDrive();
+    }
+
+    async function driveApiFetch(url, options = {}, token = '') {
+      const tok = token || await ensureDriveToken({ interactive: false });
+      if (!tok) throw new Error('Google Drive not connected.');
+      const headers = new Headers(options.headers || {});
+      headers.set('Authorization', `Bearer ${tok}`);
+      const resp = await fetch(url, { ...options, headers });
+      if (resp.status === 401) {
+        clearCachedDriveToken();
+        syncDriveConnectionUi();
+      }
+      return resp;
+    }
+
+    async function refreshDriveQuota() {
+      const token = getCachedDriveToken();
+      syncDriveConnectionUi();
+      if (!token) return;
+      try {
+        const resp = await driveApiFetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {}, token);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const q = data?.storageQuota || {};
+        const usage = Number(q.usage || 0);
+        const limitBytes = Number(q.limit || 0);
+        if (limitBytes > 0) {
+          const pct = Math.min(100, Math.max(0, (usage / limitBytes) * 100));
+          const freeBytes = Math.max(0, limitBytes - usage);
+          if (driveQuotaFill) driveQuotaFill.style.width = `${pct.toFixed(1)}%`;
+          if (driveQuotaUsed) driveQuotaUsed.textContent = `${formatFileSize(usage)} used of ${formatFileSize(limitBytes)}`;
+          if (driveQuotaFree) driveQuotaFree.textContent = `${formatFileSize(freeBytes)} available`;
+        } else if (usage >= 0) {
+          if (driveQuotaUsed) driveQuotaUsed.textContent = `${formatFileSize(usage)} used`;
+          if (driveQuotaFree) driveQuotaFree.textContent = 'Unlimited quota';
+        }
+      } catch (_) {}
+    }
+
+    async function ensureClearplayDriveFolder(token) {
+      const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+      const listResp = await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {}, token);
+      if (!listResp.ok) throw new Error('Could not access Google Drive folders.');
+      const listJson = await listResp.json();
+      if (listJson.files?.[0]?.id) return listJson.files[0].id;
+
+      const createResp = await driveApiFetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
+      }, token);
+      if (!createResp.ok) throw new Error('Could not create Clearplay Uploads folder in Google Drive.');
+      const created = await createResp.json();
+      return created.id;
+    }
+
+    function captureLocalVideoMeta(file) {
+      return new Promise(resolve => {
+        const fallback = { duration: null, width: null, height: null, thumbnail: '' };
+        let settled = false;
+        const vid = document.createElement('video');
+        vid.preload = 'metadata';
+        vid.muted = true;
+        vid.playsInline = true;
+        const blobUrl = URL.createObjectURL(file);
+        const done = out => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+          resolve(out);
+        };
+        const timer = setTimeout(() => done(fallback), 4000);
+        vid.onloadedmetadata = () => {
+          const duration = Number.isFinite(vid.duration) && vid.duration > 0 ? Math.floor(vid.duration) : null;
+          const width = vid.videoWidth || null;
+          const height = vid.videoHeight || null;
+          const seekTarget = duration && duration > 4 ? Math.min(10, Math.floor(duration * 0.12)) : 0.2;
+          try { vid.currentTime = seekTarget; } catch (_) { done({ duration, width, height, thumbnail: '' }); }
+          vid.onseeked = () => {
+            let thumbnail = '';
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 480;
+              canvas.height = 270;
+              const ctx = canvas.getContext('2d');
+              if (ctx && vid.videoWidth && vid.videoHeight) {
+                ctx.fillStyle = '#07090f';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                const scale = Math.max(canvas.width / vid.videoWidth, canvas.height / vid.videoHeight);
+                const dw = vid.videoWidth * scale;
+                const dh = vid.videoHeight * scale;
+                ctx.drawImage(vid, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+                thumbnail = canvas.toDataURL('image/jpeg', 0.78);
+              }
+            } catch (_) {}
+            done({ duration, width, height, thumbnail });
+          };
+        };
+        vid.onerror = () => done(fallback);
+        vid.src = blobUrl;
+      });
+    }
+
+    function sendDriveChunkXhr(sessionUrl, blob, start, end, total, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        activeDriveUploadXhr = xhr;
+        xhr.open('PUT', sessionUrl, true);
+        xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${total}`);
+        xhr.upload.onprogress = evt => {
+          if (evt.lengthComputable && typeof onProgress === 'function') {
+            onProgress(start + evt.loaded);
+          }
+        };
+        xhr.onload = () => {
+          if (activeDriveUploadXhr === xhr) activeDriveUploadXhr = null;
+          if (xhr.status === 200 || xhr.status === 201) {
+            try { resolve({ done: true, file: JSON.parse(xhr.responseText || '{}') }); }
+            catch (_) { resolve({ done: true, file: {} }); }
+          } else if (xhr.status === 308) {
+            resolve({ done: false });
+          } else {
+            reject(new Error(`Drive upload failed (HTTP ${xhr.status}).`));
+          }
+        };
+        xhr.onerror = () => {
+          if (activeDriveUploadXhr === xhr) activeDriveUploadXhr = null;
+          reject(new Error('Network error during upload chunk.'));
+        };
+        xhr.onabort = () => {
+          if (activeDriveUploadXhr === xhr) activeDriveUploadXhr = null;
+          reject(new DOMException('Cancelled', 'AbortError'));
+        };
+        xhr.send(blob);
+      });
+    }
+
+    async function uploadVideoToDrive(file) {
+      if (!file) return;
+      if (activeDriveUploadXhr) {
+        showToast('An upload is already in progress.');
+        return;
+      }
+
+      let token = '';
+      try {
+        token = await ensureDriveToken({ interactive: true });
+      } catch (err) {
+        showToast(err?.message || 'Google Drive sign-in is required.');
+        return;
+      }
+
+      driveUploadCancelled = false;
+      if (driveProgressCard) driveProgressCard.hidden = false;
+      if (driveProgressName) driveProgressName.textContent = file.name;
+      if (driveProgressPct) driveProgressPct.textContent = '0%';
+      if (driveProgressFill) driveProgressFill.style.width = '0%';
+      if (driveProgressDetail) driveProgressDetail.textContent = `Preparing ${formatFileSize(file.size)}…`;
+
+      try {
+        const localMeta = await captureLocalVideoMeta(file);
+        const folderId = await ensureClearplayDriveFolder(token);
+        const mimeType = file.type || (file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
+
+        const initResp = await driveApiFetch(
+          'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,createdTime,videoMediaMetadata',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json; charset=UTF-8',
+              'X-Upload-Content-Type': mimeType,
+              'X-Upload-Content-Length': String(file.size)
+            },
+            body: JSON.stringify({
+              name: file.name,
+              parents: [folderId],
+              description: 'Uploaded via Clearplay Studio (Original Quality)'
+            })
+          },
+          token
+        );
+
+        if (!initResp.ok) {
+          const errTxt = await initResp.text();
+          throw new Error(`Could not start Drive upload (${initResp.status}): ${errTxt.slice(0, 120)}`);
+        }
+
+        const sessionUrl = initResp.headers.get('Location');
+        if (!sessionUrl) throw new Error('Google Drive did not return a resumable upload session URL.');
+
+        const startedAt = Date.now();
+        let offset = 0;
+        let uploadedDriveFile = null;
+
+        while (offset < file.size) {
+          if (driveUploadCancelled) throw new DOMException('Cancelled', 'AbortError');
+          const end = Math.min(offset + DRIVE_CHUNK_BYTES, file.size);
+          const chunk = file.slice(offset, end);
+
+          let chunkResult = null;
+          let lastChunkErr = null;
+          for (let retry = 0; retry < 3; retry++) {
+            try {
+              chunkResult = await sendDriveChunkXhr(sessionUrl, chunk, offset, end, file.size, totalSent => {
+                const pct = Math.min(99.9, (totalSent / file.size) * 100);
+                const elapsedSec = Math.max(0.5, (Date.now() - startedAt) / 1000);
+                const speedMbps = (totalSent / (1024 * 1024)) / elapsedSec;
+                if (driveProgressPct) driveProgressPct.textContent = `${pct.toFixed(1)}%`;
+                if (driveProgressFill) driveProgressFill.style.width = `${pct.toFixed(1)}%`;
+                if (driveProgressDetail) {
+                  driveProgressDetail.textContent = `${formatFileSize(totalSent)} / ${formatFileSize(file.size)} · ${speedMbps.toFixed(1)} MB/s`;
+                }
+              });
+              break;
+            } catch (err) {
+              if (err?.name === 'AbortError' || driveUploadCancelled) throw err;
+              lastChunkErr = err;
+              await new Promise(r => setTimeout(r, 1500 * (retry + 1)));
+            }
+          }
+          if (!chunkResult) throw (lastChunkErr || new Error('Upload failed after retries.'));
+          if (chunkResult.done) {
+            uploadedDriveFile = chunkResult.file;
+            break;
+          }
+          offset = end;
+        }
+
+        if (!uploadedDriveFile?.id) throw new Error('Upload finished without a Drive file ID.');
+
+        const metaW = uploadedDriveFile.videoMediaMetadata?.width || localMeta.width || null;
+        const metaH = uploadedDriveFile.videoMediaMetadata?.height || localMeta.height || null;
+        const metaDurMs = Number(uploadedDriveFile.videoMediaMetadata?.durationMillis || 0);
+        const durationSec = metaDurMs > 0 ? Math.floor(metaDurMs / 1000) : localMeta.duration;
+
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '') || file.name;
+        const docPayload = {
+          id: `gd_${uploadedDriveFile.id}`,
+          driveFileId: uploadedDriveFile.id,
+          source: 'drive',
+          title: cleanTitle,
+          fileName: uploadedDriveFile.name || file.name,
+          author: currentUser?.displayName ? `${currentUser.displayName} · Drive` : 'My Google Drive',
+          mimeType: uploadedDriveFile.mimeType || mimeType,
+          sizeBytes: Number(uploadedDriveFile.size || file.size),
+          duration: durationSec,
+          width: metaW,
+          height: metaH,
+          thumbnail: localMeta.thumbnail || '',
+          published: new Date().toISOString(),
+          createdAt: Date.now()
+        };
+
+        await setDoc(doc(db, 'users', currentUser.uid, 'driveVideos', uploadedDriveFile.id), docPayload, { merge: true });
+        userDriveVideos = [docPayload, ...userDriveVideos.filter(x => x.driveFileId !== uploadedDriveFile.id)];
+
+        if (driveProgressPct) driveProgressPct.textContent = '100%';
+        if (driveProgressFill) driveProgressFill.style.width = '100%';
+        if (driveProgressDetail) driveProgressDetail.textContent = `${formatFileSize(docPayload.sizeBytes)} uploaded in original quality!`;
+        setTimeout(() => { if (driveProgressCard) driveProgressCard.hidden = true; }, 2200);
+
+        showToast('Video uploaded to Google Drive!');
+        refreshDriveQuota();
+        renderDriveTab();
+      } catch (err) {
+        if (driveProgressCard) driveProgressCard.hidden = true;
+        if (err?.name === 'AbortError') {
+          showToast('Upload cancelled.');
+        } else {
+          showToast(err?.message || 'Drive upload failed.');
+          if (driveStatusEl) {
+            driveStatusEl.textContent = err?.message || 'Drive upload failed.';
+            driveStatusEl.classList.add('error');
+          }
+        }
+      } finally {
+        if (driveFileInput) driveFileInput.value = '';
+      }
+    }
+
+    async function syncDriveFolderAndRender() {
+      if (!currentUser) return;
+      try {
+        const token = await ensureDriveToken({ interactive: true });
+        if (driveStatusEl) {
+          driveStatusEl.classList.remove('error');
+          driveStatusEl.textContent = 'Syncing with Google Drive…';
+        }
+        const folderId = await ensureClearplayDriveFolder(token);
+        const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+        const resp = await driveApiFetch(
+          `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=createdTime desc&fields=files(id,name,size,mimeType,createdTime,videoMediaMetadata,thumbnailLink)`,
+          {},
+          token
+        );
+        if (resp.ok) {
+          const payload = await resp.json();
+          const remoteFiles = Array.isArray(payload.files) ? payload.files : [];
+          const existingByDriveId = new Map(userDriveVideos.map(x => [x.driveFileId, x]));
+          const syncedList = [];
+          for (const rf of remoteFiles) {
+            const prev = existingByDriveId.get(rf.id);
+            const durMs = Number(rf.videoMediaMetadata?.durationMillis || 0);
+            const entry = {
+              id: `gd_${rf.id}`,
+              driveFileId: rf.id,
+              source: 'drive',
+              title: prev?.title || rf.name.replace(/\.[^.]+$/, '') || rf.name,
+              fileName: rf.name,
+              author: prev?.author || 'My Google Drive',
+              mimeType: rf.mimeType || prev?.mimeType || 'video/mp4',
+              sizeBytes: Number(rf.size || prev?.sizeBytes || 0),
+              duration: (durMs > 0 ? Math.floor(durMs / 1000) : null) ?? prev?.duration ?? null,
+              width: rf.videoMediaMetadata?.width || prev?.width || null,
+              height: rf.videoMediaMetadata?.height || prev?.height || null,
+              thumbnail: prev?.thumbnail || rf.thumbnailLink || '',
+              published: rf.createdTime || prev?.published || '',
+              createdAt: prev?.createdAt || (rf.createdTime ? new Date(rf.createdTime).getTime() : Date.now())
+            };
+            syncedList.push(entry);
+            setDoc(doc(db, 'users', currentUser.uid, 'driveVideos', rf.id), entry, { merge: true }).catch(() => {});
+          }
+          userDriveVideos = syncedList;
+        }
+        if (driveStatusEl) driveStatusEl.textContent = '';
+        await refreshDriveQuota();
+        renderDriveTab();
+      } catch (err) {
+        if (driveStatusEl) {
+          driveStatusEl.textContent = err?.message || 'Could not sync Google Drive.';
+          driveStatusEl.classList.add('error');
+        }
+      }
+    }
+
+    async function deleteDriveVideo(item) {
+      if (!item?.driveFileId || !currentUser) return;
+      const sizeTxt = item.sizeBytes ? ` (${formatFileSize(item.sizeBytes)})` : '';
+      if (!confirm(`Delete "${item.title}" permanently from your Google Drive${sizeTxt} to free up space?`)) return;
+      try {
+        const token = await ensureDriveToken({ interactive: true });
+        const delResp = await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(item.driveFileId)}`, {
+          method: 'DELETE'
+        }, token);
+        if (!delResp.ok && delResp.status !== 404) {
+          throw new Error(`Google Drive delete failed (HTTP ${delResp.status}).`);
+        }
+        await deleteDoc(doc(db, 'users', currentUser.uid, 'driveVideos', item.driveFileId));
+        userDriveVideos = userDriveVideos.filter(x => x.driveFileId !== item.driveFileId);
+        if (userHistory.some(x => x.id === item.id)) {
+          await removeHistoryEntry(item.id);
+        }
+        showToast('Deleted from Google Drive — space freed!');
+        refreshDriveQuota();
+        renderDriveTab();
+      } catch (err) {
+        showToast(err?.message || 'Could not delete video from Google Drive.');
+      }
+    }
+
+    async function resolveDrivePlayableUrl(item, { forTvCast = false } = {}) {
+      if (!forTvCast && item.driveStreamUrl) return item.driveStreamUrl;
+      const fileId = item.driveFileId || String(item.id || '').replace(/^gd_/, '');
+      if (!fileId) throw new Error('Missing Drive file ID.');
+      const token = await ensureDriveToken({ interactive: true });
+      if (!forTvCast && navigator.serviceWorker?.controller) {
+        navigator.serviceWorker.controller.postMessage({
+          type: 'REGISTER_DRIVE_STREAM',
+          fileId,
+          token,
+          mimeType: item.mimeType || 'video/mp4'
+        });
+        return `/drive-stream/${encodeURIComponent(fileId)}`;
+      }
+      const ticketResp = await fetch(`${API_BASE}/api/drive/ticket`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileId,
+          accessToken: token,
+          mimeType: item.mimeType || 'video/mp4',
+          name: item.fileName || `${item.title || 'video'}.mp4`
+        })
+      });
+      if (!ticketResp.ok) throw new Error('Could not start Google Drive stream session.');
+      const ticketData = await ticketResp.json();
+      return `${API_BASE}${ticketData.stream_path}`;
+    }
+
+    function buildDriveVideoCard(item) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'card-thumb';
+
+      const resLabel = item.height >= 2160 ? '4K ORIGINAL'
+        : item.height >= 1440 ? '2K ORIGINAL'
+        : item.height ? `${item.height}p ORIGINAL`
+        : 'DRIVE ORIGINAL';
+      const badge = document.createElement('span');
+      badge.className = 'card-badge drive';
+      badge.textContent = resLabel;
+      thumbWrap.append(badge);
+
+      const dlCardBtn = document.createElement('button');
+      dlCardBtn.type = 'button';
+      dlCardBtn.className = 'card-dl-btn';
+      dlCardBtn.title = 'Download original file';
+      dlCardBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+      dlCardBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        openDownloadModal(item);
+      });
+      thumbWrap.append(dlCardBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'card-delete-drive-btn';
+      delBtn.title = 'Delete from Google Drive to free space';
+      delBtn.setAttribute('aria-label', 'Delete from Google Drive');
+      delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+      delBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        deleteDriveVideo(item);
+      });
+      thumbWrap.append(delBtn);
+
+      const img = document.createElement('img');
+      if (item.thumbnail) {
+        img.src = item.thumbnail;
+      } else {
+        img.src = '/icon-512.png';
+        img.style.objectFit = 'contain';
+        img.style.padding = '24px';
+        img.style.opacity = '0.35';
+      }
+      img.alt = '';
+      img.loading = 'lazy';
+      thumbWrap.append(img);
+
+      if (item.duration) {
+        const dBadge = document.createElement('span');
+        dBadge.className = 'thumb-duration';
+        dBadge.textContent = formatDuration(item.duration);
+        thumbWrap.append(dBadge);
+      }
+
+      const histEntry = userHistory.find(h => h.id === item.id);
+      const pct = getWatchPercent(histEntry || item);
+      if (pct > 0) {
+        const progTrack = document.createElement('div');
+        progTrack.className = 'thumb-progress';
+        const progFill = document.createElement('div');
+        progFill.className = 'thumb-progress-fill';
+        progFill.style.width = `${pct}%`;
+        progTrack.append(progFill);
+        thumbWrap.append(progTrack);
+      }
+
+      const copy = document.createElement('div');
+      copy.className = 'card-copy';
+      const title = document.createElement('span');
+      title.className = 'card-title';
+      title.textContent = item.title || item.fileName || 'Drive Video';
+
+      const meta = document.createElement('div');
+      meta.className = 'card-meta';
+      const authorSpan = document.createElement('span');
+      authorSpan.className = 'card-meta-author';
+      authorSpan.textContent = [
+        item.sizeBytes ? formatFileSize(item.sizeBytes) : '',
+        item.width && item.height ? `${item.width}×${item.height}` : '',
+        item.published ? relativeTime(item.published) : ''
+      ].filter(Boolean).join(' · ') || 'Google Drive Original';
+      meta.append(authorSpan);
+
+      copy.append(title, meta);
+      card.append(thumbWrap, copy);
+
+      const openDrivePlay = () => openPlayer(item);
+      card.addEventListener('click', openDrivePlay);
+      card.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openDrivePlay();
+        }
+      });
+      return card;
+    }
+
+    function renderDriveTab() {
+      if (!driveGuestGate || !driveContent || !driveResultsEl || !driveEmptyEl) return;
+      const signedIn = Boolean(currentUser);
+      driveGuestGate.hidden = signedIn;
+      driveContent.hidden = !signedIn;
+      if (!signedIn) return;
+
+      syncDriveConnectionUi();
+      refreshDriveQuota();
+      driveResultsEl.replaceChildren();
+      driveEmptyEl.hidden = userDriveVideos.length > 0;
+      for (const item of userDriveVideos) {
+        driveResultsEl.append(buildDriveVideoCard(item));
+      }
+    }
+
+    if (driveConnectBtn) {
+      driveConnectBtn.addEventListener('click', async () => {
+        try {
+          await connectGoogleDrive();
+          showToast('Google Drive connected!');
+          await syncDriveFolderAndRender();
+        } catch (err) {
+          if (err?.code !== 'auth/popup-closed-by-user') {
+            showToast(err?.message || 'Could not connect Google Drive.');
+          }
+        }
+      });
+    }
+    if (driveRefreshBtn) {
+      driveRefreshBtn.addEventListener('click', () => syncDriveFolderAndRender());
+    }
+    if (drivePickBtn && driveFileInput) {
+      drivePickBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        driveFileInput.click();
+      });
+    }
+    if (driveUploadZone && driveFileInput) {
+      driveUploadZone.addEventListener('click', () => driveFileInput.click());
+      driveUploadZone.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          driveFileInput.click();
+        }
+      });
+      driveUploadZone.addEventListener('dragover', e => {
+        e.preventDefault();
+        driveUploadZone.classList.add('dragover');
+      });
+      driveUploadZone.addEventListener('dragleave', () => {
+        driveUploadZone.classList.remove('dragover');
+      });
+      driveUploadZone.addEventListener('drop', e => {
+        e.preventDefault();
+        driveUploadZone.classList.remove('dragover');
+        const dropped = e.dataTransfer?.files?.[0];
+        if (dropped) uploadVideoToDrive(dropped);
+      });
+      driveFileInput.addEventListener('change', () => {
+        const picked = driveFileInput.files?.[0];
+        if (picked) uploadVideoToDrive(picked);
+      });
+    }
+    if (driveCancelBtn) {
+      driveCancelBtn.addEventListener('click', () => {
+        driveUploadCancelled = true;
+        if (activeDriveUploadXhr) activeDriveUploadXhr.abort();
+      });
+    }
+
+    async function mountDriveVideoPlayer(item, resumeAt = 0) {
+      try {
+        const streamUrl = await resolveDrivePlayableUrl(item);
+        if (video?.id !== item.id) return;
+
+        const vid = document.createElement('video');
+        vid.className = 'drive-video-el';
+        vid.controls = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.src = streamUrl;
+        playerEmbedSlot.replaceChildren(vid);
+
+        const ST = getYtPlayerStateEnum();
+        let loopEnabled = false;
+        player = {
+          _isDriveVideo: true,
+          _el: vid,
+          playVideo: () => { vid.play().catch(() => {}); },
+          pauseVideo: () => { vid.pause(); },
+          seekTo: sec => {
+            const target = Math.max(0, Number(sec || 0));
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
+              vid.currentTime = Math.min(target, vid.duration);
+            } else {
+              vid.currentTime = target;
+            }
+          },
+          getCurrentTime: () => Number(vid.currentTime || 0),
+          getDuration: () => Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : Number(item.duration || 0),
+          getPlayerState: () => vid.ended ? ST.ENDED : (vid.paused ? ST.PAUSED : ST.PLAYING),
+          setPlaybackRate: r => { vid.playbackRate = Number(r || 1); },
+          setVolume: v => { vid.volume = Math.max(0, Math.min(1, Number(v || 100) / 100)); },
+          getVolume: () => Math.round((vid.volume ?? 1) * 100),
+          isMuted: () => Boolean(vid.muted),
+          mute: () => { vid.muted = true; },
+          unMute: () => { vid.muted = false; },
+          setLoop: flag => { loopEnabled = Boolean(flag); vid.loop = loopEnabled; },
+          destroy: () => {
+            try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
+          }
+        };
+
+        vid.addEventListener('loadedmetadata', () => {
+          if (video?.id !== item.id) return;
+          if (resumeAt >= 2) {
+            try { vid.currentTime = resumeAt; } catch (_) {}
+            showToast(`Resuming from ${formatDuration(resumeAt)}`);
+          }
+          if (currentRate && currentRate !== 1) vid.playbackRate = currentRate;
+          updatePlayerFillScale();
+          vid.play().catch(() => {});
+        });
+        vid.addEventListener('playing', () => {
+          playerHasPlayed = true;
+          syncPipPlayIcon(ST.PLAYING);
+          syncMediaSession();
+          broadcastConnectSession(true, { isPlaying: true });
+        });
+        vid.addEventListener('pause', () => {
+          flushVideoProgress(true);
+          syncPipPlayIcon(ST.PAUSED);
+          syncMediaSession();
+          broadcastConnectSession(true, { isPlaying: false });
+        });
+        vid.addEventListener('ended', () => {
+          flushVideoProgress(true);
+          syncPipPlayIcon(ST.ENDED);
+          syncMediaSession();
+          broadcastConnectSession(true, { isPlaying: false });
+        });
+        vid.addEventListener('error', async () => {
+          if (video?.id !== item.id) return;
+          if (streamUrl.startsWith('/drive-stream/')) {
+            try {
+              const relayUrl = await resolveDrivePlayableUrl({ ...item, driveStreamUrl: '' }, { forTvCast: true });
+              if (video?.id === item.id) {
+                vid.src = relayUrl;
+                vid.load();
+                return;
+              }
+            } catch (_) {}
+          }
+          showToast('Browser could not decode this format directly — tap Download for original file.');
+        });
+
+        poll = setInterval(() => {
+          flushVideoProgress(false);
+        }, 3000);
+        saveHistoryEntry(item);
+        syncMediaSession();
+      } catch (err) {
+        showToast(err?.message || 'Could not load Drive video stream.');
+      }
+    }
+
     function loadPlayer(item, options = {}) {
       const keepAudio = Boolean(options.preserveAudio && audioModeActive);
       const keepPip = Boolean(options.preserveAudio && isPipActive());
@@ -8962,6 +10049,33 @@
       document.querySelector('#video-stats').textContent = formatVideoStats(item);
       updatePlayerActionButtons();
       syncFullscreenUi();
+
+      const isDriveItem = item.source === 'drive' || Boolean(item.driveFileId);
+      const sbPanelEl = document.querySelector('.sb-panel');
+      if (sbPanelEl) sbPanelEl.hidden = isDriveItem;
+      if (chapterStrip) chapterStrip.hidden = true;
+      if (subscribeBtn) subscribeBtn.hidden = isDriveItem;
+      if (watchLaterBtn) watchLaterBtn.hidden = isDriveItem;
+
+      if (isDriveItem) {
+        document.querySelector('#video-author').textContent = item.author || 'My Google Drive · Original Quality';
+        const resTxt = item.width && item.height ? `${item.width}×${item.height} Original` : 'Original Quality';
+        const sizeTxt = item.sizeBytes ? formatFileSize(item.sizeBytes) : '';
+        const ageTxt = item.published ? relativeTime(item.published) : '';
+        document.querySelector('#video-stats').textContent = [resTxt, sizeTxt, ageTxt].filter(Boolean).join(' · ');
+        const avatarEl = document.querySelector('#channel-avatar');
+        if (avatarEl) avatarEl.textContent = 'G';
+        suggestionTitle.textContent = 'More from My Drive';
+        suggestionList.replaceChildren();
+        playlistLayout.hidden = true;
+        suggestionList.hidden = false;
+        for (const other of userDriveVideos.filter(d => d.id !== item.id).slice(0, 8)) {
+          suggestionList.append(buildDriveVideoCard(other));
+        }
+        mountDriveVideoPlayer(item, resumeAt);
+        if (!keepPip) window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
 
       fetchSegments(item.id);
       loadChapters(item.id);
@@ -9599,7 +10713,7 @@
           if (watch) watch.hidden = true;
         }
         const tab = sp.get('tab');
-        if (tab && ['home', 'subscriptions', 'history', 'watchlater'].includes(tab)) {
+        if (tab && ['home', 'subscriptions', 'history', 'watchlater', 'drive'].includes(tab)) {
           switchTab(tab, false);
         } else {
           const term = event.state?.query || sp.get('q') || '';
@@ -10171,6 +11285,17 @@
         showToast('Select a video first to download');
         return;
       }
+      if (item.source === 'drive' || item.driveFileId) {
+        try {
+          showToast('Preparing original Drive download…');
+          const url = await resolveDrivePlayableUrl(item, { forTvCast: true });
+          const dlUrl = `${url}${url.includes('?') ? '&' : '?'}download=1`;
+          window.open(dlUrl, '_blank', 'noopener');
+        } catch (err) {
+          showToast(err?.message || 'Connect Google Drive first to download.');
+        }
+        return;
+      }
       activeDownloadTarget = item;
 
       if (dlThumb) {
@@ -10573,7 +11698,7 @@
     function syncPipPlayIcon(stateOverride) {
       const playing = audioModeActive
         ? Boolean(audioPlayer && !audioPlayer.paused && !audioPlayer.ended)
-        : (typeof stateOverride === 'number' ? stateOverride : player?.getPlayerState?.()) === window.YT?.PlayerState?.PLAYING;
+        : (typeof stateOverride === 'number' ? stateOverride : player?.getPlayerState?.()) === getYtPlayerStateEnum().PLAYING;
       setPlayButtonVisual(pipPlayBtn, playing, 'Play', 'Pause');
     }
 
@@ -10626,7 +11751,7 @@
       }
       if (!player) return;
       const state = player.getPlayerState?.();
-      if (state === window.YT?.PlayerState?.PLAYING) player.pauseVideo?.();
+      if (state === getYtPlayerStateEnum().PLAYING) player.pauseVideo?.();
       else player.playVideo?.();
     }
 
@@ -10635,7 +11760,7 @@
         if (audioPlayer && audioPlayer.paused) audioPlayer.play().catch(() => {});
         return;
       }
-      if (player && player.getPlayerState?.() !== window.YT?.PlayerState?.PLAYING) {
+      if (player && player.getPlayerState?.() !== getYtPlayerStateEnum().PLAYING) {
         player.playVideo?.();
       }
     }
@@ -10645,7 +11770,7 @@
         if (audioPlayer && !audioPlayer.paused) audioPlayer.pause();
         return;
       }
-      if (player && player.getPlayerState?.() === window.YT?.PlayerState?.PLAYING) {
+      if (player && player.getPlayerState?.() === getYtPlayerStateEnum().PLAYING) {
         player.pauseVideo?.();
       }
     }
@@ -10726,6 +11851,10 @@
 
     async function enterAudioMode(startAtOverride = null) {
       if (!video?.id) return;
+      if (video.source === 'drive' || video.driveFileId) {
+        showToast('Drive videos play directly in original quality.');
+        return;
+      }
       const targetId = video.id;
       if (isFullscreenActive()) exitFullscreen();
       const startSec = typeof startAtOverride === 'number'
@@ -11048,7 +12177,7 @@
       queryInput.value = initialQuery;
       syncClearBtn();
       search(initialQuery);
-    } else if (initialTab && ['subscriptions', 'history', 'watchlater'].includes(initialTab)) {
+    } else if (initialTab && ['subscriptions', 'history', 'watchlater', 'drive'].includes(initialTab)) {
       switchTab(initialTab, false);
     }
 

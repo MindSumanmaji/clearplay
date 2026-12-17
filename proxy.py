@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -1823,12 +1824,108 @@ def download_mux_direct():
     return jsonify({"error": "Download muxing is unavailable."}), 502
 
 
+_DRIVE_TICKETS = {}
+_DRIVE_TICKET_LOCK = threading.Lock()
+_DRIVE_TICKET_MAX = 40
+_DRIVE_TICKET_TTL = 14400
+_DRIVE_FILE_ID = re.compile(r"^[A-Za-z0-9_-]{8,120}$")
+
+
+@app.post("/api/drive/ticket")
+def create_drive_stream_ticket():
+    """Register a short-lived opaque streaming ticket for a Google Drive file."""
+    data = request.get_json(silent=True) or request.form or {}
+    file_id = str(data.get("fileId") or data.get("file_id") or "").strip()
+    access_token = str(data.get("accessToken") or data.get("access_token") or "").strip()
+    mime_type = str(data.get("mimeType") or data.get("mime_type") or "video/mp4").strip() or "video/mp4"
+    name = str(data.get("name") or "video.mp4").strip() or "video.mp4"
+
+    if not _DRIVE_FILE_ID.fullmatch(file_id):
+        return jsonify({"error": "Invalid Google Drive file ID."}), 400
+    if len(access_token) < 20 or len(access_token) > 4096:
+        return jsonify({"error": "Missing Google Drive access token."}), 400
+
+    now = time.time()
+    ticket = secrets.token_urlsafe(24)
+    with _DRIVE_TICKET_LOCK:
+        expired = [k for k, v in _DRIVE_TICKETS.items() if v["expires_at"] <= now]
+        for k in expired:
+            _DRIVE_TICKETS.pop(k, None)
+        while len(_DRIVE_TICKETS) >= _DRIVE_TICKET_MAX:
+            oldest = min(_DRIVE_TICKETS, key=lambda k: _DRIVE_TICKETS[k]["expires_at"])
+            _DRIVE_TICKETS.pop(oldest, None)
+        _DRIVE_TICKETS[ticket] = {
+            "file_id": file_id,
+            "access_token": access_token,
+            "mime_type": mime_type if mime_type.startswith("video/") or mime_type.startswith("audio/") else "video/mp4",
+            "name": name,
+            "expires_at": now + _DRIVE_TICKET_TTL,
+        }
+    return jsonify({"ticket": ticket, "stream_path": f"/api/drive/stream/{ticket}"})
+
+
+@app.route("/api/drive/stream/<ticket>", methods=["GET", "HEAD"])
+def stream_drive_media(ticket):
+    """Stream original-quality Google Drive video with HTTP Range support."""
+    now = time.time()
+    with _DRIVE_TICKET_LOCK:
+        entry = _DRIVE_TICKETS.get(ticket or "")
+        if entry and entry["expires_at"] <= now:
+            _DRIVE_TICKETS.pop(ticket, None)
+            entry = None
+
+    if not entry:
+        return jsonify({"error": "Drive stream session expired. Refresh or reconnect Google Drive."}), 401
+
+    drive_url = f"https://www.googleapis.com/drive/v3/files/{quote(entry['file_id'])}?alt=media&acknowledgeAbuse=true"
+    req_headers = {"Authorization": f"Bearer {entry['access_token']}"}
+    range_hdr = request.headers.get("Range")
+    if range_hdr:
+        req_headers["Range"] = range_hdr
+
+    try:
+        upstream = requests.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
+    except requests.RequestException as err:
+        return jsonify({"error": f"Could not connect to Google Drive: {type(err).__name__}"}), 502
+
+    if upstream.status_code not in (200, 206):
+        code = upstream.status_code
+        upstream.close()
+        return jsonify({"error": f"Google Drive returned HTTP {code}."}), 502 if code >= 500 else code
+
+    resp_headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "Content-Type": upstream.headers.get("Content-Type") or entry["mime_type"],
+    }
+    for h in ("Content-Length", "Content-Range"):
+        if upstream.headers.get(h):
+            resp_headers[h] = upstream.headers[h]
+    if request.args.get("download") == "1":
+        resp_headers["Content-Disposition"] = _build_content_disposition(entry["name"], "", "mp4")
+
+    if request.method == "HEAD":
+        upstream.close()
+        return Response(status=upstream.status_code, headers=resp_headers)
+
+    def _generate():
+        try:
+            for chunk in upstream.iter_content(chunk_size=524288):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return Response(stream_with_context(_generate()), status=upstream.status_code, headers=resp_headers)
+
+
 @app.get("/health")
 def health():
     return jsonify({
         "ok": True,
         "audio_stream_proxy": True,
         "download_proxy": True,
+        "drive_stream_proxy": True,
         "ffmpeg": bool(_get_ffmpeg_exe()),
     })
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'clearplay-shell-v37';
+const CACHE_NAME = 'clearplay-shell-v38';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,22 @@ const SHELL_ASSETS = [
   '/icon-512.png',
   '/apple-touch-icon.png'
 ];
+
+const driveStreams = new Map();
+
+self.addEventListener('message', event => {
+  const msg = event.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'REGISTER_DRIVE_STREAM' && msg.fileId && msg.token) {
+    driveStreams.set(String(msg.fileId), {
+      token: String(msg.token),
+      mimeType: String(msg.mimeType || 'video/mp4'),
+      updatedAt: Date.now()
+    });
+  } else if (msg.type === 'CLEAR_DRIVE_STREAMS') {
+    driveStreams.clear();
+  }
+});
 
 self.addEventListener('install', event => {
   event.waitUntil(
@@ -28,10 +44,29 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const req = event.request;
-  if (req.method !== 'GET') return;
+  if (req.method !== 'GET' && req.method !== 'HEAD') return;
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Authorized direct stream bridge for user's Google Drive videos (zero proxy hop)
+  if (url.pathname.startsWith('/drive-stream/')) {
+    const fileId = decodeURIComponent(url.pathname.slice('/drive-stream/'.length).split('/')[0] || '');
+    const entry = driveStreams.get(fileId);
+    if (!entry || !entry.token) {
+      event.respondWith(new Response('Drive stream session unavailable', { status: 401 }));
+      return;
+    }
+    const headers = new Headers();
+    headers.set('Authorization', `Bearer ${entry.token}`);
+    const rangeHdr = req.headers.get('Range');
+    if (rangeHdr) headers.set('Range', rangeHdr);
+    const driveUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true`;
+    event.respondWith(fetch(driveUrl, { method: req.method, headers, mode: 'cors' }));
+    return;
+  }
+
+  if (req.method !== 'GET') return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__/')) return;
 
   // Network-first with cache fallback so updates arrive immediately while still working offline
