@@ -9851,7 +9851,10 @@
       }
 
       const histEntry = userHistory.find(h => h.id === item.id);
-      const pct = getWatchPercent(histEntry || item);
+      const progItem = histEntry || item;
+      const pct = (progItem.duration > 0 && progItem.progressSeconds >= 2)
+        ? (progItem.completed ? 100 : Math.min(98, Math.max(4, Math.round((progItem.progressSeconds / progItem.duration) * 100))))
+        : 0;
       if (pct > 0) {
         const progTrack = document.createElement('div');
         progTrack.className = 'thumb-progress';

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'clearplay-shell-v39';
+const CACHE_NAME = 'clearplay-shell-v40';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
