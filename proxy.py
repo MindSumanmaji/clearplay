@@ -229,6 +229,12 @@ def suggest():
         return jsonify({"suggestions": []})
 
 
+_SEARCH_CACHE = {}
+_SEARCH_CACHE_LOCK = threading.Lock()
+_SEARCH_CACHE_MAX = 80
+_SEARCH_CACHE_TTL = 300
+
+
 @app.get("/api/search")
 def search():
     query = request.args.get("q", "").strip()
@@ -240,15 +246,24 @@ def search():
         return jsonify({"error": "Enter a search term."}), 400
     if len(query) > 200:
         return jsonify({"error": "Search term is too long."}), 400
+
+    cache_key = (query.casefold(), offset)
+    now = time.time()
+    with _SEARCH_CACHE_LOCK:
+        cached = _SEARCH_CACHE.get(cache_key)
+        if cached and cached["expires_at"] > now:
+            return jsonify({"results": cached["results"], "has_more": cached["has_more"]})
+
     try:
         page_end = offset + 11
+        want_playlists = ("playlist" in query.casefold()) or offset == 0
         options = {
             "quiet": True,
             "no_warnings": True,
             "skip_download": True,
             "extract_flat": "in_playlist",
             "noplaylist": True,
-            "socket_timeout": 8,
+            "socket_timeout": 6,
             "playliststart": 1,
             "playlistend": page_end,
         }
@@ -257,11 +272,12 @@ def search():
             with yt_dlp.YoutubeDL(options) as ydl:
                 videos = ydl.extract_info(f"ytsearch{page_end}:{query}", download=False)
                 playlists = {}
-                try:
-                    playlist_url = f"https://www.youtube.com/results?search_query={quote_plus(query)}&sp=EgIQAw%3D%3D"
-                    playlists = ydl.extract_info(playlist_url, download=False) or {}
-                except Exception:
-                    log.warning("Playlist search skipped for query: %s", query)
+                if want_playlists:
+                    try:
+                        playlist_url = f"https://www.youtube.com/results?search_query={quote_plus(query)}&sp=EgIQAw%3D%3D"
+                        playlists = ydl.extract_info(playlist_url, download=False) or {}
+                    except Exception:
+                        log.warning("Playlist search skipped for query: %s", query)
             return videos, playlists
 
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -287,8 +303,19 @@ def search():
             })
         playlist_first = "playlist" in query.casefold()
         ordered = ([*playlist_items, *video_items] if playlist_first else [*video_items, *playlist_items])
-        page = _fill_missing_dates(ordered[offset:offset + 10], limit_fetches=10, timeout_sec=4.0)
-        return jsonify({"results": page, "has_more": len(ordered) > offset + 10})
+        page = _fill_missing_dates(ordered[offset:offset + 10], limit_fetches=5, timeout_sec=2.0)
+        has_more = len(ordered) > offset + 10
+
+        with _SEARCH_CACHE_LOCK:
+            if len(_SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
+                oldest = min(_SEARCH_CACHE, key=lambda k: _SEARCH_CACHE[k]["expires_at"])
+                _SEARCH_CACHE.pop(oldest, None)
+            _SEARCH_CACHE[cache_key] = {
+                "results": page,
+                "has_more": has_more,
+                "expires_at": now + _SEARCH_CACHE_TTL,
+            }
+        return jsonify({"results": page, "has_more": has_more})
     except Exception:
         log.exception("YouTube search failed")
         return jsonify({"error": "Search is temporarily unavailable. Try again shortly."}), 502

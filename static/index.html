@@ -5364,6 +5364,82 @@
 
     const API_BASE = window.CLEARPLAY_API_BASE || 'https://clearplay.onrender.com';
 
+    // Silently wake up the backend on initial page load to reduce search cold-start drops
+    fetch(`${API_BASE}/health`, { method: 'GET' }).catch(() => {});
+
+    async function fetchJsonWithRetry(url, { signal = null, retries = 1, timeoutMs = 20000 } = {}) {
+      let lastErr = null;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const ctrl = new AbortController();
+        const linkAbort = () => ctrl.abort();
+        signal?.addEventListener('abort', linkAbort, { once: true });
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+          const resp = await fetch(url, { signal: ctrl.signal });
+          if (resp.ok) {
+            return await resp.json();
+          }
+          let errText = '';
+          try {
+            const payload = await resp.json();
+            errText = payload?.error || '';
+          } catch (_) {}
+          const transient = resp.status >= 500 || resp.status === 429;
+          lastErr = new Error(errText || `Server error (${resp.status}).`);
+          if (!transient) throw lastErr;
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          lastErr = err?.name === 'AbortError'
+            ? new Error('Request timed out.')
+            : err;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', linkAbort);
+        }
+        if (attempt < retries) {
+          await new Promise(r => setTimeout(r, 900));
+        }
+      }
+      throw (lastErr || new Error('Network error.'));
+    }
+
+    async function fetchClientInvidiousSearch(query, page = 1, signal = null) {
+      const url = `https://yt.chocolatemoo53.com/api/v1/search?q=${encodeURIComponent(query)}&page=${Math.max(1, page)}`;
+      const raw = await fetchJsonWithRetry(url, { signal, retries: 1, timeoutMs: 10000 });
+      if (!Array.isArray(raw)) throw new Error('Search is unavailable.');
+      const mapped = [];
+      for (const item of raw) {
+        if (!item) continue;
+        if (item.type === 'playlist' && item.playlistId) {
+          mapped.push({
+            id: item.playlistId,
+            title: item.title || 'YouTube playlist',
+            author: item.author || 'Playlist',
+            thumbnail: item.playlistThumbnail || '',
+            video_count: item.videoCount || null,
+            kind: 'playlist',
+          });
+        } else if (item.videoId) {
+          mapped.push({
+            id: item.videoId,
+            title: item.title || 'Untitled video',
+            author: item.author || 'YouTube creator',
+            channel_id: item.authorId || '',
+            channel_url: item.authorUrl ? `https://www.youtube.com${item.authorUrl}` : '',
+            duration: Number(item.lengthSeconds || 0) || null,
+            view_count: Number(item.viewCount || 0) || null,
+            views_text: item.viewCountText || '',
+            published: '',
+            published_text: item.publishedText || '',
+            thumbnail: `https://i.ytimg.com/vi/${encodeURIComponent(item.videoId)}/hqdefault.jpg`,
+            kind: 'video',
+          });
+        }
+      }
+      return { results: mapped, has_more: mapped.length >= 15 };
+    }
+
     // DOM Elements
     const form = document.querySelector('#search-form');
     const queryInput = document.querySelector('#query');
@@ -9013,9 +9089,18 @@
           suggestionList.hidden = false;
           suggestionTitle.textContent = 'Loading related picks…';
           const q = `${item.title || ''} ${item.author || ''}`.trim();
-          const response = await fetch(`${API_BASE}/api/related?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent(item.id)}`);
-          const data = await response.json();
-          if (!response.ok) throw new Error();
+          let data = null;
+          try {
+            data = await fetchJsonWithRetry(
+              `${API_BASE}/api/related?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent(item.id)}`,
+              { retries: 1, timeoutMs: 14000 }
+            );
+          } catch (_) {
+            const fallback = await fetchClientInvidiousSearch(q, 1);
+            data = {
+              results: (fallback.results || []).filter(r => r.kind !== 'playlist' && r.id !== item.id).slice(0, 10)
+            };
+          }
           list = data.results || [];
           currentRelatedList = list;
           suggestionTitle.textContent = 'Related picks';
@@ -9163,11 +9248,17 @@
       return /^[\w-]{11}$/.test(value) ? { id: value, playlistId: '' } : null;
     }
 
+    let activeSearchController = null;
+
     async function search(term, append = false) {
       activeTab = 'home';
       document.querySelectorAll('.nav-tab, .m-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === 'home'));
       document.querySelectorAll('.tab-view').forEach(v => { v.hidden = v.id !== 'view-home'; });
       document.body.classList.add('has-results');
+
+      if (activeSearchController) activeSearchController.abort();
+      activeSearchController = new AbortController();
+      const myController = activeSearchController;
 
       if (!append) {
         currentQuery = term;
@@ -9186,13 +9277,32 @@
       }
 
       const coldStartTimer = setTimeout(() => {
-        setStatus('Waking up search server (free tier cold start can take ~25 seconds)…');
+        if (!myController.signal.aborted) {
+          setStatus('Waking up search server (free tier cold start can take ~25 seconds)…');
+        }
       }, 3500);
 
       try {
-        const response = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(term)}&offset=${searchOffset}`);
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Search failed.');
+        let data = null;
+        try {
+          data = await fetchJsonWithRetry(
+            `${API_BASE}/api/search?q=${encodeURIComponent(term)}&offset=${searchOffset}`,
+            { signal: myController.signal, retries: 1, timeoutMs: 22000 }
+          );
+        } catch (primaryErr) {
+          if (myController.signal.aborted || primaryErr?.name === 'AbortError') throw primaryErr;
+          setStatus('Primary search busy — trying backup search mirror…');
+          const fallbackPage = Math.floor(searchOffset / 20) + 1;
+          const fb = await fetchClientInvidiousSearch(term, fallbackPage, myController.signal);
+          const sliceStart = searchOffset % 20;
+          const pageItems = (fb.results || []).slice(sliceStart, sliceStart + 10);
+          data = {
+            results: pageItems,
+            has_more: fb.has_more || (fb.results || []).length > sliceStart + 10
+          };
+        }
+
+        if (myController.signal.aborted) return;
         if (!append) results.replaceChildren();
         for (const item of data.results || []) {
           results.append(buildVideoCard(item, { kind: item.kind === 'playlist' ? 'PLAYLIST' : 'VIDEO' }));
@@ -9203,10 +9313,15 @@
         viewMore.textContent = 'Load more results';
         setStatus(searchOffset ? `${searchOffset} results loaded${data.has_more ? ' · more available' : ''}` : 'No results found.');
       } catch (error) {
+        if (myController.signal.aborted || error?.name === 'AbortError') return;
         if (!append) results.replaceChildren();
         viewMore.disabled = false;
         viewMore.textContent = 'Load more results';
-        setStatus(error.message || 'Search is unavailable.', true);
+        const rawMsg = String(error?.message || '');
+        const friendly = (!rawMsg || rawMsg.toLowerCase() === 'failed to fetch')
+          ? 'Network connection interrupted or search server is waking up. Please try again.'
+          : rawMsg;
+        setStatus(friendly, true);
       } finally {
         clearTimeout(coldStartTimer);
       }
