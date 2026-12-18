@@ -1,4 +1,4 @@
-const CACHE_NAME = 'clearplay-shell-v41';
+const CACHE_NAME = 'clearplay-shell-v42';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -62,7 +62,9 @@ self.addEventListener('fetch', event => {
     const rangeHdr = req.headers.get('Range');
     if (rangeHdr) headers.set('Range', rangeHdr);
     const driveUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true`;
-    event.respondWith(fetch(driveUrl, { method: req.method, headers, mode: 'cors' }));
+    const fetchOpts = { method: req.method, headers, mode: 'cors' };
+    if (req.signal) fetchOpts.signal = req.signal;
+    event.respondWith(fetch(driveUrl, fetchOpts));
     return;
   }
 
