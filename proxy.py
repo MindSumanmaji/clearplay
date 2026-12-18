@@ -8,6 +8,7 @@ server does not extract, proxy, remux, cache, or deliver video streams.
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import datetime, timezone
 import hashlib
+import html
 import json
 import logging
 import os
@@ -1878,13 +1879,27 @@ def stream_drive_media(ticket):
         return jsonify({"error": "Drive stream session expired. Refresh or reconnect Google Drive."}), 401
 
     drive_url = f"https://www.googleapis.com/drive/v3/files/{quote(entry['file_id'])}?alt=media&acknowledgeAbuse=true"
-    req_headers = {"Authorization": f"Bearer {entry['access_token']}"}
+    token_to_use = entry["access_token"]
+    if entry.get("is_host_room"):
+        try:
+            token_to_use = _get_host_drive_access_token()
+            entry["access_token"] = token_to_use
+        except Exception:
+            pass
+
+    req_headers = {"Authorization": f"Bearer {token_to_use}"}
     range_hdr = request.headers.get("Range")
     if range_hdr:
         req_headers["Range"] = range_hdr
 
     try:
         upstream = requests.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
+        if upstream.status_code == 401 and entry.get("is_host_room"):
+            upstream.close()
+            token_to_use = _get_host_drive_access_token(force_refresh=True)
+            entry["access_token"] = token_to_use
+            req_headers["Authorization"] = f"Bearer {token_to_use}"
+            upstream = requests.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
     except requests.RequestException as err:
         return jsonify({"error": f"Could not connect to Google Drive: {type(err).__name__}"}), 502
 
@@ -1917,6 +1932,527 @@ def stream_drive_media(ticket):
             upstream.close()
 
     return Response(stream_with_context(_generate()), status=upstream.status_code, headers=resp_headers)
+
+
+# ==================== SHARED HOST DRIVE ROOMS ====================
+
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+_HOST_DRIVE_LOCK = threading.Lock()
+_HOST_DRIVE_REFRESH_TOKEN = os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()
+_HOST_ACCESS_CACHE = {"token": "", "expires_at": 0.0}
+_HOST_OAUTH_STATES = {}
+ROOM_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+ROOM_ROOT_FOLDER_NAME = "Clearplay Rooms"
+ROOM_CODE_RE = re.compile(r"^[A-Z0-9]{4,16}$")
+PIN_HASH_RE = re.compile(r"^(?:[a-f0-9]{64}|)$")
+
+
+def _safe_redirect_origin(raw_origin):
+    fallback = "https://clearplay-yt.web.app"
+    raw = str(raw_origin or "").strip().rstrip("/")
+    if not raw:
+        return fallback
+    try:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and host in ("clearplay-yt.web.app", "clearplay-yt.firebaseapp.com"):
+            return f"{parsed.scheme}://{parsed.netloc}"
+        if parsed.scheme in ("http", "https") and host in ("localhost", "127.0.0.1"):
+            return f"{parsed.scheme}://{parsed.netloc}"
+    except Exception:
+        pass
+    return fallback
+
+
+def _build_host_oauth_callback_url():
+    root = request.url_root.rstrip("/")
+    if request.headers.get("X-Forwarded-Proto", "").lower() == "https" or ".onrender.com" in root:
+        root = re.sub(r"^http://", "https://", root)
+    return f"{root}/api/rooms/host-oauth/callback"
+
+
+def _get_host_drive_access_token(force_refresh=False):
+    """Exchange host refresh_token for a fresh Google Drive access_token."""
+    now = time.time()
+    with _HOST_DRIVE_LOCK:
+        if not force_refresh and _HOST_ACCESS_CACHE["token"] and _HOST_ACCESS_CACHE["expires_at"] > now + 60:
+            return _HOST_ACCESS_CACHE["token"]
+        if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET):
+            raise RuntimeError("Host OAuth client credentials (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) are not configured on server.")
+        if not _HOST_DRIVE_REFRESH_TOKEN:
+            raise RuntimeError("Host 400 GB Google Drive is not authorized yet.")
+
+        resp = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": GOOGLE_CLIENT_ID,
+                "client_secret": GOOGLE_CLIENT_SECRET,
+                "refresh_token": _HOST_DRIVE_REFRESH_TOKEN,
+                "grant_type": "refresh_token",
+            },
+            timeout=(5, 12),
+        )
+        if not resp.ok:
+            detail = resp.text[:200]
+            raise RuntimeError(f"Host Drive token refresh failed (HTTP {resp.status_code}): {detail}")
+        payload = resp.json()
+        tok = payload.get("access_token") or ""
+        if not tok:
+            raise RuntimeError("Google OAuth did not return an access_token.")
+        expires_in = int(payload.get("expires_in") or 3500)
+        _HOST_ACCESS_CACHE["token"] = tok
+        _HOST_ACCESS_CACHE["expires_at"] = now + max(120, expires_in - 90)
+        return tok
+
+
+def _ensure_host_drive_folder(token, name, parent_id=None, app_props=None):
+    """Find or create a folder inside the Host's Google Drive."""
+    clauses = [
+        f"name='{name.replace(chr(39), '')}'",
+        "mimeType='application/vnd.google-apps.folder'",
+        "trashed=false",
+    ]
+    if parent_id:
+        clauses.append(f"'{parent_id}' in parents")
+    q = " and ".join(clauses)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    list_resp = requests.get(
+        "https://www.googleapis.com/drive/v3/files",
+        params={"q": q, "fields": "files(id,name,appProperties)"},
+        headers=headers,
+        timeout=(5, 12),
+    )
+    if list_resp.ok:
+        files = list_resp.json().get("files") or []
+        if files:
+            return files[0]["id"]
+
+    body = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
+    if parent_id:
+        body["parents"] = [parent_id]
+    if app_props:
+        body["appProperties"] = app_props
+
+    create_resp = requests.post(
+        "https://www.googleapis.com/drive/v3/files",
+        params={"fields": "id,name,appProperties"},
+        headers={**headers, "Content-Type": "application/json"},
+        json=body,
+        timeout=(5, 12),
+    )
+    if not create_resp.ok:
+        raise RuntimeError(f"Could not create Drive folder (HTTP {create_resp.status_code}): {create_resp.text[:160]}")
+    return create_resp.json()["id"]
+
+
+def _verify_room_folder(token, drive_folder_id, room_code, pin_hash):
+    """Verify room folder exists on Host Drive and matches roomCode + pinHash."""
+    if not _DRIVE_FILE_ID.fullmatch(drive_folder_id or ""):
+        raise PermissionError("Invalid room Drive folder ID.")
+    if not ROOM_CODE_RE.fullmatch(room_code or ""):
+        raise PermissionError("Invalid room code.")
+    if not PIN_HASH_RE.fullmatch(pin_hash or ""):
+        raise PermissionError("Invalid PIN hash format.")
+
+    resp = requests.get(
+        f"https://www.googleapis.com/drive/v3/files/{quote(drive_folder_id)}",
+        params={"fields": "id,name,mimeType,trashed,appProperties"},
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=(5, 12),
+    )
+    if not resp.ok:
+        raise PermissionError(f"Room folder inaccessible (HTTP {resp.status_code}).")
+    meta = resp.json()
+    if meta.get("trashed"):
+        raise PermissionError("This room has been deleted.")
+    props = meta.get("appProperties") or {}
+    if props.get("roomCode") != room_code:
+        raise PermissionError("Room code does not match Drive folder.")
+    expected_pin = props.get("pinHash") or ""
+    if expected_pin and expected_pin != (pin_hash or ""):
+        raise PermissionError("Incorrect Room PIN.")
+    return meta
+
+
+@app.get("/api/rooms/status")
+def rooms_status():
+    """Report whether Host Drive OAuth is configured and connected."""
+    configured = bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)
+    host_connected = bool(_HOST_DRIVE_REFRESH_TOKEN)
+    callback_url = _build_host_oauth_callback_url()
+    quota = None
+    host_email = ""
+    error_msg = ""
+
+    if configured and host_connected:
+        try:
+            tok = _get_host_drive_access_token()
+            about = requests.get(
+                "https://www.googleapis.com/drive/v3/about",
+                params={"fields": "storageQuota,user(emailAddress,displayName)"},
+                headers={"Authorization": f"Bearer {tok}"},
+                timeout=(4, 8),
+            )
+            if about.ok:
+                data = about.json()
+                quota = data.get("storageQuota")
+                host_email = ((data.get("user") or {}).get("emailAddress") or "")
+            else:
+                error_msg = f"Drive API returned HTTP {about.status_code}"
+        except Exception as err:
+            error_msg = str(err)
+
+    return jsonify({
+        "configured": configured,
+        "host_connected": host_connected,
+        "has_env_refresh": bool(os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()),
+        "callback_url": callback_url,
+        "host_email": host_email,
+        "quota": quota,
+        "error": error_msg,
+    })
+
+
+@app.get("/api/rooms/host-oauth/start")
+def rooms_host_oauth_start():
+    """Redirect Host user to Google OAuth consent screen for permanent offline Drive access."""
+    if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET):
+        return jsonify({"error": "Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the backend server first."}), 400
+
+    state = secrets.token_urlsafe(24)
+    redirect_origin = _safe_redirect_origin(request.args.get("redirect"))
+    now = time.time()
+    with _HOST_DRIVE_LOCK:
+        for k in [k for k, v in _HOST_OAUTH_STATES.items() if v["expires_at"] <= now]:
+            _HOST_OAUTH_STATES.pop(k, None)
+        _HOST_OAUTH_STATES[state] = {"redirect_origin": redirect_origin, "expires_at": now + 600}
+
+    callback_url = _build_host_oauth_callback_url()
+    auth_url = (
+        "https://accounts.google.com/o/oauth2/v2/auth?"
+        f"client_id={quote(GOOGLE_CLIENT_ID)}"
+        f"&redirect_uri={quote(callback_url, safe='')}"
+        "&response_type=code"
+        f"&scope={quote(ROOM_DRIVE_SCOPE, safe='')}"
+        "&access_type=offline"
+        "&prompt=consent%20select_account"
+        "&include_granted_scopes=true"
+        f"&state={quote(state)}"
+    )
+    return Response(status=302, headers={"Location": auth_url})
+
+
+@app.get("/api/rooms/host-oauth/callback")
+def rooms_host_oauth_callback():
+    """Handle Google OAuth callback and display permanent GOOGLE_DRIVE_REFRESH_TOKEN for Render."""
+    global _HOST_DRIVE_REFRESH_TOKEN
+    err = request.args.get("error")
+    code = request.args.get("code")
+    state = request.args.get("state")
+
+    with _HOST_DRIVE_LOCK:
+        state_entry = _HOST_OAUTH_STATES.pop(state or "", None)
+    if not state_entry or state_entry["expires_at"] <= time.time():
+        return Response("<h3>Invalid or expired OAuth state. Please start again from Clearplay.</h3>", status=400, mimetype="text/html")
+
+    origin = state_entry["redirect_origin"]
+    if err or not code:
+        return Response(f"<h3>Authorization cancelled or failed: {html.escape(str(err or 'missing code'))}</h3>", status=400, mimetype="text/html")
+
+    callback_url = _build_host_oauth_callback_url()
+    token_resp = requests.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "code": code,
+            "client_id": GOOGLE_CLIENT_ID,
+            "client_secret": GOOGLE_CLIENT_SECRET,
+            "redirect_uri": callback_url,
+            "grant_type": "authorization_code",
+        },
+        timeout=(5, 15),
+    )
+    if not token_resp.ok:
+        return Response(f"<h3>Token exchange failed: {html.escape(token_resp.text[:300])}</h3>", status=400, mimetype="text/html")
+
+    payload = token_resp.json()
+    refresh_token = payload.get("refresh_token") or ""
+    access_token = payload.get("access_token") or ""
+    if not refresh_token:
+        return Response(
+            "<h3>Google did not issue a refresh_token.</h3><p>Revoke Clearplay access at <a href='https://myaccount.google.com/permissions'>Google Permissions</a> and retry.</p>",
+            status=400,
+            mimetype="text/html",
+        )
+
+    with _HOST_DRIVE_LOCK:
+        _HOST_DRIVE_REFRESH_TOKEN = refresh_token
+        _HOST_ACCESS_CACHE["token"] = access_token
+        _HOST_ACCESS_CACHE["expires_at"] = time.time() + max(120, int(payload.get("expires_in") or 3500) - 90)
+
+    safe_tok = html.escape(refresh_token)
+    back_url = html.escape(f"{origin}/?tab=rooms")
+    return Response(
+        f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clearplay Host Drive Connected</title>
+<style>
+  body{{background:#07090f;color:#f3f6fc;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}}
+  .box{{max-width:540px;width:100%;background:#121724;border:1px solid rgba(46,242,184,.35);border-radius:20px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.6)}}
+  h2{{margin:0 0 10px;color:#2ef2b8}}
+  p{{color:#9fb0cc;font-size:14px;line-height:1.55}}
+  textarea{{width:100%;box-sizing:border-box;background:#07090f;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:12px;padding:12px;font-family:monospace;font-size:12px;margin:10px 0}}
+  .row{{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}}
+  button,a{{padding:10px 16px;border-radius:12px;font-weight:700;font-size:13.5px;text-decoration:none;cursor:pointer;border:0}}
+  .prim{{background:linear-gradient(135deg,#5efce8,#2ef2b8);color:#041d15}}
+  .sec{{background:rgba(255,255,255,.08);color:#f3f6fc}}
+</style></head><body><div class="box">
+  <h2>Host 400 GB Drive Connected!</h2>
+  <p>Your Drive is active right now! To keep it connected permanently even after Render sleeps or restarts, copy this token and add it to Render &rarr; Environment as <strong>GOOGLE_DRIVE_REFRESH_TOKEN</strong>:</p>
+  <textarea id="rtok" rows="3" readonly>{safe_tok}</textarea>
+  <div class="row">
+    <button class="sec" onclick="navigator.clipboard.writeText(document.getElementById('rtok').value);this.textContent='Copied!';">Copy Refresh Token</button>
+    <a class="prim" href="{back_url}">Return to Clearplay Rooms &rarr;</a>
+  </div>
+</div></body></html>""",
+        status=200,
+        mimetype="text/html",
+    )
+
+
+@app.post("/api/rooms/create")
+def rooms_create():
+    """Create a dedicated Host Drive folder for a new shared Watch Room."""
+    data = request.get_json(silent=True) or {}
+    room_name = str(data.get("roomName") or "Watch Room").strip()[:60] or "Watch Room"
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    if not PIN_HASH_RE.fullmatch(pin_hash):
+        return jsonify({"error": "Invalid PIN hash."}), 400
+
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    room_code = "".join(secrets.choice(alphabet) for _ in range(6))
+    try:
+        tok = _get_host_drive_access_token()
+        root_id = _ensure_host_drive_folder(tok, ROOM_ROOT_FOLDER_NAME)
+        folder_id = _ensure_host_drive_folder(
+            tok,
+            f"Room {room_code} - {room_name}",
+            parent_id=root_id,
+            app_props={
+                "clearplayRoom": "1",
+                "roomCode": room_code,
+                "roomName": room_name[:60],
+                "pinHash": pin_hash,
+            },
+        )
+        return jsonify({
+            "roomCode": room_code,
+            "roomName": room_name,
+            "driveFolderId": folder_id,
+            "pinHash": pin_hash,
+        })
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
+@app.post("/api/rooms/verify")
+def rooms_verify():
+    """Verify Room PIN hash and access against Host Google Drive."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+        return jsonify({"ok": True})
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
+@app.post("/api/rooms/upload-init")
+def rooms_upload_init():
+    """Create a browser-direct Google Drive resumable upload session URI inside the Room folder."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    file_name = str(data.get("fileName") or "video.mp4").strip()[:180] or "video.mp4"
+    mime_type = str(data.get("mimeType") or "video/mp4").strip() or "video/mp4"
+    uploader_name = str(data.get("uploaderName") or "Room Member").strip()[:60]
+    try:
+        file_size = int(data.get("fileSize") or 0)
+    except (TypeError, ValueError):
+        file_size = 0
+
+    if file_size <= 0:
+        return jsonify({"error": "Invalid file size."}), 400
+
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+
+        headers = {
+            "Authorization": f"Bearer {tok}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": mime_type,
+            "X-Upload-Content-Length": str(file_size),
+        }
+        client_origin = _safe_redirect_origin(request.headers.get("Origin"))
+        if client_origin:
+            headers["Origin"] = client_origin
+
+        init_resp = requests.post(
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={
+                "uploadType": "resumable",
+                "fields": "id,name,size,mimeType,createdTime,videoMediaMetadata",
+            },
+            headers=headers,
+            json={
+                "name": file_name,
+                "parents": [folder_id],
+                "description": f"Uploaded to Clearplay Room {room_code} by {uploader_name}",
+                "appProperties": {"roomCode": room_code, "uploadedBy": uploader_name[:60]},
+            },
+            timeout=(6, 15),
+        )
+        if not init_resp.ok:
+            return jsonify({"error": f"Drive upload init failed (HTTP {init_resp.status_code}): {init_resp.text[:160]}"}), 502
+        session_url = init_resp.headers.get("Location") or ""
+        if not session_url:
+            return jsonify({"error": "Google Drive did not return a resumable upload session URL."}), 502
+        return jsonify({"sessionUrl": session_url})
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
+@app.post("/api/rooms/list-files")
+def rooms_list_files():
+    """List video files currently inside a Room folder on Host Google Drive."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+        resp = requests.get(
+            "https://www.googleapis.com/drive/v3/files",
+            params={
+                "q": f"'{folder_id}' in parents and trashed=false",
+                "orderBy": "createdTime desc",
+                "fields": "files(id,name,size,mimeType,createdTime,videoMediaMetadata,thumbnailLink,appProperties)",
+            },
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=(5, 15),
+        )
+        if not resp.ok:
+            return jsonify({"error": f"Could not list room files (HTTP {resp.status_code})."}), 502
+        return jsonify({"files": resp.json().get("files") or []})
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
+@app.post("/api/rooms/stream-ticket")
+def rooms_stream_ticket():
+    """Mint a temporary streaming ticket for a file inside a verified Room folder."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    file_id = str(data.get("fileId") or "").strip()
+    if not _DRIVE_FILE_ID.fullmatch(file_id):
+        return jsonify({"error": "Invalid Drive file ID."}), 400
+
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+        f_resp = requests.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+            params={"fields": "id,name,mimeType,parents,trashed"},
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=(5, 12),
+        )
+        if not f_resp.ok:
+            return jsonify({"error": f"Room file inaccessible (HTTP {f_resp.status_code})."}), 404
+        f_meta = f_resp.json()
+        if f_meta.get("trashed") or folder_id not in (f_meta.get("parents") or []):
+            return jsonify({"error": "This file does not belong to this Room."}), 403
+
+        mime_type = str(f_meta.get("mimeType") or "video/mp4")
+        name = str(f_meta.get("name") or "video.mp4")
+        now = time.time()
+        ticket = secrets.token_urlsafe(24)
+        with _DRIVE_TICKET_LOCK:
+            expired = [k for k, v in _DRIVE_TICKETS.items() if v["expires_at"] <= now]
+            for k in expired:
+                _DRIVE_TICKETS.pop(k, None)
+            while len(_DRIVE_TICKETS) >= _DRIVE_TICKET_MAX:
+                oldest = min(_DRIVE_TICKETS, key=lambda k: _DRIVE_TICKETS[k]["expires_at"])
+                _DRIVE_TICKETS.pop(oldest, None)
+            _DRIVE_TICKETS[ticket] = {
+                "file_id": file_id,
+                "access_token": tok,
+                "mime_type": mime_type if mime_type.startswith("video/") or mime_type.startswith("audio/") else "video/mp4",
+                "name": name,
+                "expires_at": now + _DRIVE_TICKET_TTL,
+                "is_host_room": True,
+            }
+        return jsonify({"ticket": ticket, "stream_path": f"/api/drive/stream/{ticket}"})
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
+@app.post("/api/rooms/delete-file")
+def rooms_delete_file():
+    """Delete a watched video from Host Google Drive inside a verified Room folder."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    file_id = str(data.get("fileId") or "").strip()
+    if not _DRIVE_FILE_ID.fullmatch(file_id):
+        return jsonify({"error": "Invalid Drive file ID."}), 400
+
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+        f_resp = requests.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+            params={"fields": "id,parents,trashed"},
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=(5, 12),
+        )
+        if f_resp.status_code == 404:
+            return jsonify({"ok": True})
+        if not f_resp.ok:
+            return jsonify({"error": f"Could not verify file ownership (HTTP {f_resp.status_code})."}), 502
+        f_meta = f_resp.json()
+        if folder_id not in (f_meta.get("parents") or []):
+            return jsonify({"error": "This file does not belong to this Room."}), 403
+
+        del_resp = requests.delete(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=(5, 12),
+        )
+        if del_resp.status_code not in (200, 204, 404):
+            return jsonify({"error": f"Google Drive delete failed (HTTP {del_resp.status_code})."}), 502
+        return jsonify({"ok": True})
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
 
 
 @app.get("/health")

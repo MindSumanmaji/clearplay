@@ -1,11 +1,216 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users/{userId} (and subcollections: history, watchLater, subscriptions, driveVideos, connect)
+//   Private per-user data accessible only to the authenticated owner (request.auth.uid == userId).
+//
+// Collection: networks/{networkHash}/devices/{deviceId}
+//   Cross-device discovery over same Wi-Fi (no login required).
+//
+// Collection: connect_rooms/{roomId}
+//   Shared session rooms for TV casting and remote playback control.
+//
+// Collection: pairing_codes/{code}
+//   6-digit TV pairing codes (YouTube-style Link with TV Code).
+//
+// Collection: drive_rooms/{roomCode}
+// Document ID: roomCode (4-16 chars)
+// Fields:
+//   - roomCode: string (required, 4-16 chars, must equal document ID, immutable)
+//   - roomName: string (required, 1-80 chars)
+//   - driveFolderId: string (required, 8-120 chars, immutable)
+//   - pinHash: string (required, 64-char SHA-256 hex or '' if no PIN, immutable)
+//   - hostName: string (required, 0-80 chars)
+//   - hostUid: string (required, 0-128 chars, immutable; must match auth.uid on create if non-empty)
+//   - createdAt: number (>= 0) or timestamp (required, immutable)
+//   - updatedAt: number (>= 0) or timestamp (required)
+//
+// Subcollection: drive_rooms/{roomCode}/videos/{videoId}
+// Document ID: videoId
+// Fields:
+//   - id: string (required, 1-160 chars, immutable)
+//   - driveFileId: string (required, 8-128 chars, immutable)
+//   - source: string (required, must equal 'driveRoom', immutable)
+//   - roomCode: string (required, 4-16 chars, must equal parent roomCode, immutable)
+//   - title: string (required, 1-200 chars)
+//   - fileName: string (required, 1-260 chars)
+//   - author: string (optional, 0-120 chars)
+//   - uploadedBy: string (optional, 0-80 chars)
+//   - mimeType: string (required, 1-120 chars)
+//   - sizeBytes: number (required, >= 0)
+//   - duration: number (>= 0) or null (optional)
+//   - width: number (>= 0) or null (optional)
+//   - height: number (>= 0) or null (optional)
+//   - thumbnail: string (optional, 0-150000 chars for JPEG data URL or URL)
+//   - published: string (optional, 0-64 chars)
+//   - createdAt: number (>= 0) or timestamp (required, immutable)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // User-specific private collections (History, Watch Later, Subs)
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidTimestampOrMillis(val) {
+      return val is timestamp || (val is number && val >= 0);
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNullableNonNegativeNumber(field) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is number && request.resource.data[field] >= 0);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidDriveRoom(data, roomCode) {
+      return hasOnlyAllowedFields([
+          'roomCode',
+          'roomName',
+          'driveFolderId',
+          'pinHash',
+          'hostName',
+          'hostUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'roomCode',
+          'roomName',
+          'driveFolderId',
+          'pinHash',
+          'hostName',
+          'hostUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomCode is string &&
+        data.roomCode == roomCode &&
+        data.roomCode.size() >= 4 &&
+        data.roomCode.size() <= 16 &&
+        data.roomName is string &&
+        data.roomName.size() >= 1 &&
+        data.roomName.size() <= 80 &&
+        data.driveFolderId is string &&
+        data.driveFolderId.size() >= 8 &&
+        data.driveFolderId.size() <= 120 &&
+        data.pinHash is string &&
+        (data.pinHash == '' || data.pinHash.matches('^[0-9a-fA-F]{64}$')) &&
+        data.hostName is string &&
+        data.hostName.size() <= 80 &&
+        data.hostUid is string &&
+        data.hostUid.size() <= 128 &&
+        isValidTimestampOrMillis(data.createdAt) &&
+        isValidTimestampOrMillis(data.updatedAt);
+    }
+
+    function isValidDriveRoomVideo(data, roomCode) {
+      return hasOnlyAllowedFields([
+          'id',
+          'driveFileId',
+          'source',
+          'roomCode',
+          'title',
+          'fileName',
+          'author',
+          'uploadedBy',
+          'mimeType',
+          'sizeBytes',
+          'duration',
+          'width',
+          'height',
+          'thumbnail',
+          'published',
+          'createdAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'driveFileId',
+          'source',
+          'roomCode',
+          'title',
+          'fileName',
+          'mimeType',
+          'sizeBytes',
+          'createdAt'
+        ]) &&
+        data.id is string &&
+        data.id.size() >= 1 &&
+        data.id.size() <= 160 &&
+        data.driveFileId is string &&
+        data.driveFileId.size() >= 8 &&
+        data.driveFileId.size() <= 128 &&
+        data.source is string &&
+        data.source == 'driveRoom' &&
+        data.roomCode is string &&
+        data.roomCode == roomCode &&
+        data.roomCode.size() >= 4 &&
+        data.roomCode.size() <= 16 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 200 &&
+        data.fileName is string &&
+        data.fileName.size() >= 1 &&
+        data.fileName.size() <= 260 &&
+        isValidOptionalString('author', 0, 120) &&
+        isValidOptionalString('uploadedBy', 0, 80) &&
+        data.mimeType is string &&
+        data.mimeType.size() >= 1 &&
+        data.mimeType.size() <= 120 &&
+        data.sizeBytes is number &&
+        data.sizeBytes >= 0 &&
+        isValidOptionalNullableNonNegativeNumber('duration') &&
+        isValidOptionalNullableNonNegativeNumber('width') &&
+        isValidOptionalNullableNonNegativeNumber('height') &&
+        isValidOptionalString('thumbnail', 0, 150000) &&
+        isValidOptionalString('published', 0, 64) &&
+        isValidTimestampOrMillis(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User-specific private collections (History, Watch Later, Subs, Drive, Connect)
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if isOwner(userId);
       match /{subcollection}/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId);
       }
     }
 
@@ -23,6 +228,33 @@ service cloud.firestore {
     match /pairing_codes/{code} {
       allow read, write: if true;
     }
+
+    // Shared Google Drive Rooms (guests can join by room code & PIN hash without Firebase Auth)
+    match /drive_rooms/{roomCode} {
+      allow read: if true;
+      allow create: if isValidDriveRoom(request.resource.data, roomCode) &&
+        (request.resource.data.hostUid == '' ||
+         (isAuthenticated() && request.resource.data.hostUid == request.auth.uid));
+      allow update: if isValidDriveRoom(request.resource.data, roomCode) &&
+        areImmutableFieldsUnchanged(['roomCode', 'driveFolderId', 'pinHash', 'hostUid', 'createdAt']);
+      allow delete: if isAuthenticated() && resource.data.hostUid != '' &&
+        request.auth.uid == resource.data.hostUid;
+
+      // Video cards uploaded by room members into the host's Drive room folder
+      match /videos/{videoId} {
+        allow read: if true;
+        allow create: if existsAfter(/databases/$(database)/documents/drive_rooms/$(roomCode)) &&
+          isValidDriveRoomVideo(request.resource.data, roomCode);
+        allow update: if existsAfter(/databases/$(database)/documents/drive_rooms/$(roomCode)) &&
+          isValidDriveRoomVideo(request.resource.data, roomCode) &&
+          areImmutableFieldsUnchanged(['id', 'driveFileId', 'source', 'roomCode', 'createdAt']);
+        allow delete: if true;
+      }
+    }
+
+    // Default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
   }
 }
-

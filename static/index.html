@@ -4531,6 +4531,140 @@
 
     .mobile-nav-grid { grid-template-columns: repeat(5, 1fr); }
 
+    /* Shared Watch Rooms UI */
+    .drive-mode-bar {
+      display: inline-flex;
+      gap: 6px;
+      padding: 5px;
+      margin-bottom: 18px;
+      border-radius: 14px;
+      background: rgba(15, 20, 32, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      flex-wrap: wrap;
+    }
+    .drive-mode-pill {
+      border: 0;
+      border-radius: 10px;
+      padding: 8px 15px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+      transition: all 0.15s;
+    }
+    .drive-mode-pill:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+    .drive-mode-pill.active {
+      background: linear-gradient(135deg, rgba(46, 242, 184, 0.2), rgba(56, 189, 248, 0.14));
+      color: var(--accent);
+      box-shadow: inset 0 0 0 1px rgba(46, 242, 184, 0.36);
+    }
+
+    .room-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 768px) {
+      .room-grid { grid-template-columns: 1fr; }
+    }
+    .room-panel-card {
+      padding: 18px;
+      border-radius: 18px;
+      background: rgba(16, 21, 34, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .room-panel-card h3 { margin: 0; font-size: 17px; font-weight: 700; }
+    .room-panel-sub { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .room-field-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .room-input {
+      flex: 1;
+      min-width: 120px;
+      background: #080b12;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 11px;
+      padding: 10px 12px;
+      font-size: 14px;
+      color: var(--text);
+      outline: none;
+    }
+    .room-input:focus { border-color: var(--accent); }
+    .room-input.code-input {
+      text-transform: uppercase;
+      font-family: monospace;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+    }
+    .room-setup-box {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      font-size: 12.5px;
+      color: #d7ecff;
+      line-height: 1.6;
+    }
+    .room-setup-box code {
+      background: rgba(0, 0, 0, 0.38);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      word-break: break-all;
+      color: var(--accent);
+    }
+    .room-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(46, 242, 184, 0.1), rgba(56, 189, 248, 0.06));
+      border: 1px solid rgba(46, 242, 184, 0.3);
+    }
+    .room-code-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(46, 242, 184, 0.16);
+      border: 1px solid rgba(46, 242, 184, 0.35);
+      color: var(--accent);
+      font-family: monospace;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+    .room-recent-strip {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .room-recent-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .room-recent-chip:hover { border-color: var(--accent); color: var(--accent); }
+
     /* ==========================================================================
        MOBILE & TABLET RESPONSIVE OVERRIDES (Studio 2.0)
        ========================================================================== */
@@ -4859,75 +4993,192 @@
         </div>
       </section>
 
-      <!-- MY DRIVE VIDEOS TAB -->
+      <!-- MY DRIVE & SHARED ROOMS TAB -->
       <section id="view-drive" class="tab-view" hidden>
-        <div id="drive-guest-gate" class="empty-state" hidden>
-          <div class="empty-icon">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          </div>
-          <h3>Sign in to use Google Drive Cinema</h3>
-          <p>Sign in with your Google account to upload large videos (5–15 GB) to your own <strong>15 GB free Google Drive</strong>, watch on any device in original quality, and delete anytime.</p>
-          <button type="button" class="auth-btn gate-signin">Sign in with Google</button>
+        <div class="drive-mode-bar" id="drive-mode-bar" role="tablist" aria-label="Drive workspace mode">
+          <button id="drive-tab-personal" class="drive-mode-pill active" type="button" role="tab" aria-selected="true">My Personal Drive</button>
+          <button id="drive-tab-rooms" class="drive-mode-pill" type="button" role="tab" aria-selected="false">Shared Watch Rooms</button>
         </div>
 
-        <div id="drive-content" hidden>
+        <div id="drive-personal-wrap">
+          <div id="drive-guest-gate" class="empty-state" hidden>
+            <div class="empty-icon">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <h3>Sign in to use Google Drive Cinema</h3>
+            <p>Sign in with your Google account to upload large videos (5–15 GB) to your own Google Drive, watch on any device in original quality, and delete anytime.</p>
+            <button type="button" class="auth-btn gate-signin">Sign in with Google</button>
+          </div>
+
+          <div id="drive-content" hidden>
+            <div class="section-head">
+              <h2>My Drive Videos</h2>
+              <div class="section-actions">
+                <button id="drive-connect-btn" class="ghost-btn" type="button">🔗 Connect Google Drive</button>
+                <button id="drive-refresh-btn" class="ghost-btn" type="button">↻ Sync</button>
+              </div>
+            </div>
+
+            <div class="drive-storage-card">
+              <div class="drive-storage-top">
+                <div class="drive-storage-title">
+                  <span>Google Drive Storage (Original Quality)</span>
+                </div>
+                <span id="drive-status-pill" class="drive-status-pill">Not connected</span>
+              </div>
+              <div class="drive-quota-bar">
+                <div id="drive-quota-fill" class="drive-quota-fill"></div>
+              </div>
+              <div class="drive-quota-meta">
+                <span id="drive-quota-used">Connect Google Drive to view free space</span>
+                <span id="drive-quota-free">15 GB+ free per Google account</span>
+              </div>
+            </div>
+
+            <div id="drive-upload-zone" class="drive-upload-zone" role="button" tabindex="0">
+              <input id="drive-file-input" type="file" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v" hidden />
+              <div class="drive-upload-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <h3>Upload any video in original quality</h3>
+              <p>Supports large 5–15 GB files via chunked Resumable Upload directly to your Google Drive. No compression — watch on phone, PC, or TV and delete after watching to free space.</p>
+              <button id="drive-pick-btn" class="primary" type="button">Choose Video File</button>
+            </div>
+
+            <div id="drive-progress-card" class="drive-progress-card" hidden>
+              <div class="drive-progress-head">
+                <p id="drive-progress-name" class="drive-progress-name">Uploading…</p>
+                <span id="drive-progress-pct" class="drive-progress-pct">0%</span>
+              </div>
+              <div class="drive-progress-bar">
+                <div id="drive-progress-fill" class="drive-progress-fill"></div>
+              </div>
+              <div class="drive-progress-foot">
+                <span id="drive-progress-detail">Preparing upload…</span>
+                <button id="drive-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+              </div>
+            </div>
+
+            <div id="drive-status" class="status"></div>
+            <div id="drive-results" class="results"></div>
+            <div id="drive-empty" class="empty-state" hidden>
+              <div class="empty-icon">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+              </div>
+              <h3>No uploaded videos yet</h3>
+              <p>Choose a video above to upload it to your Google Drive in untouched original quality.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="drive-rooms-wrap" hidden>
           <div class="section-head">
-            <h2>My Drive Videos</h2>
+            <h2>Shared Watch Rooms</h2>
             <div class="section-actions">
-              <button id="drive-connect-btn" class="ghost-btn" type="button">🔗 Connect Google Drive</button>
-              <button id="drive-refresh-btn" class="ghost-btn" type="button">↻ Sync</button>
+              <button id="room-status-refresh-btn" class="ghost-btn" type="button">↻ Check Host Drive</button>
             </div>
           </div>
 
-          <div class="drive-storage-card">
+          <div class="drive-storage-card" id="room-host-status-card">
             <div class="drive-storage-top">
               <div class="drive-storage-title">
-                <span>Google Drive Storage (Original Quality)</span>
+                <span>Host Shared Drive Pool</span>
               </div>
-              <span id="drive-status-pill" class="drive-status-pill">Not connected</span>
+              <span id="room-host-pill" class="drive-status-pill">Checking…</span>
             </div>
             <div class="drive-quota-bar">
-              <div id="drive-quota-fill" class="drive-quota-fill"></div>
+              <div id="room-host-quota-fill" class="drive-quota-fill"></div>
             </div>
             <div class="drive-quota-meta">
-              <span id="drive-quota-used">Connect Google Drive to view free space</span>
-              <span id="drive-quota-free">15 GB free per Google account</span>
+              <span id="room-host-quota-txt">Checking shared room server…</span>
+              <a id="room-host-auth-btn" class="ghost-btn" href="#" target="_self" hidden>Authorize Host Drive ↗</a>
+            </div>
+            <div id="room-setup-guide" class="room-setup-box" hidden></div>
+          </div>
+
+          <div id="room-lobby">
+            <div id="room-recent-wrap" hidden>
+              <p class="room-panel-sub" style="margin-bottom:8px;">Recent Rooms:</p>
+              <div id="room-recent-list" class="room-recent-strip"></div>
+            </div>
+
+            <div class="room-grid">
+              <div class="room-panel-card">
+                <h3>Join a Friend's Room</h3>
+                <p class="room-panel-sub">Enter the Room Code &amp; PIN. No Google login needed — upload &amp; watch videos right in the room.</p>
+                <div class="room-field-row">
+                  <input id="join-room-code" class="room-input code-input" type="text" maxlength="12" placeholder="Room Code (e.g. A7K9M2)" autocomplete="off" />
+                  <input id="join-room-pin" class="room-input" type="password" maxlength="20" placeholder="PIN (if set)" autocomplete="off" />
+                </div>
+                <div class="room-field-row">
+                  <input id="join-room-name" class="room-input" type="text" maxlength="40" placeholder="Your Name (e.g. Suman)" />
+                  <button id="join-room-btn" class="primary" type="button">Join Room</button>
+                </div>
+              </div>
+
+              <div class="room-panel-card">
+                <h3>Create a New Room (Host)</h3>
+                <p class="room-panel-sub">Videos uploaded here stay inside this Room folder on your Host Drive. Only members with this Code &amp; PIN can watch or upload.</p>
+                <div class="room-field-row">
+                  <input id="create-room-name" class="room-input" type="text" maxlength="60" placeholder="Room Name (e.g. Movie Night)" />
+                  <input id="create-room-pin" class="room-input" type="password" maxlength="20" placeholder="Set PIN (e.g. 1234)" autocomplete="new-password" />
+                </div>
+                <button id="create-room-btn" class="primary" type="button">Create Watch Room</button>
+              </div>
             </div>
           </div>
 
-          <div id="drive-upload-zone" class="drive-upload-zone" role="button" tabindex="0">
-            <input id="drive-file-input" type="file" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v" hidden />
-            <div class="drive-upload-icon">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <div id="room-active-panel" hidden>
+            <div class="room-banner">
+              <div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px;">
+                  <h3 id="active-room-title" style="margin:0;font-size:18px;">Watch Room</h3>
+                  <span id="active-room-code" class="room-code-badge">CODE</span>
+                </div>
+                <p id="active-room-sub" class="room-panel-sub">Anyone in this room can upload &amp; watch videos in original quality.</p>
+              </div>
+              <div class="section-actions" style="flex-wrap:wrap;">
+                <button id="room-copy-link-btn" class="ghost-btn" type="button">🔗 Copy Invite Link</button>
+                <button id="room-sync-btn" class="ghost-btn" type="button">↻ Sync</button>
+                <button id="room-leave-btn" class="ghost-btn danger" type="button">Leave Room</button>
+              </div>
             </div>
-            <h3>Upload any video in original quality</h3>
-            <p>Supports large 5–15 GB files via chunked Resumable Upload directly to your Google Drive. No compression — watch on phone, PC, or TV and delete after watching to free space.</p>
-            <button id="drive-pick-btn" class="primary" type="button">Choose Video File</button>
+
+            <div id="room-upload-zone" class="drive-upload-zone" role="button" tabindex="0">
+              <input id="room-file-input" type="file" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v" hidden />
+              <div class="drive-upload-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <h3>Upload Video to This Room (Original Quality)</h3>
+              <p>Uploads directly to the Host's shared Drive folder (5–15 GB supported). Everyone inside this room sees it live once finished.</p>
+              <button id="room-pick-btn" class="primary" type="button">Choose Video to Share</button>
+            </div>
+
+            <div id="room-progress-card" class="drive-progress-card" hidden>
+              <div class="drive-progress-head">
+                <p id="room-progress-name" class="drive-progress-name">Uploading…</p>
+                <span id="room-progress-pct" class="drive-progress-pct">0%</span>
+              </div>
+              <div class="drive-progress-bar">
+                <div id="room-progress-fill" class="drive-progress-fill"></div>
+              </div>
+              <div class="drive-progress-foot">
+                <span id="room-progress-detail">Preparing upload…</span>
+                <button id="room-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+              </div>
+            </div>
+
+            <div id="room-results" class="results"></div>
+            <div id="room-empty" class="empty-state" hidden>
+              <div class="empty-icon">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+              </div>
+              <h3>This Room is empty</h3>
+              <p>Share the invite link or upload a video above—everyone in this room can watch it immediately.</p>
+            </div>
           </div>
 
-          <div id="drive-progress-card" class="drive-progress-card" hidden>
-            <div class="drive-progress-head">
-              <p id="drive-progress-name" class="drive-progress-name">Uploading…</p>
-              <span id="drive-progress-pct" class="drive-progress-pct">0%</span>
-            </div>
-            <div class="drive-progress-bar">
-              <div id="drive-progress-fill" class="drive-progress-fill"></div>
-            </div>
-            <div class="drive-progress-foot">
-              <span id="drive-progress-detail">Preparing upload…</span>
-              <button id="drive-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
-            </div>
-          </div>
-
-          <div id="drive-status" class="status"></div>
-          <div id="drive-results" class="results"></div>
-          <div id="drive-empty" class="empty-state" hidden>
-            <div class="empty-icon">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-            </div>
-            <h3>No uploaded videos yet</h3>
-            <p>Choose a video above to upload it to your Google Drive in untouched original quality.</p>
-          </div>
+          <div id="room-status" class="status"></div>
         </div>
       </section>
 
@@ -9762,8 +10013,27 @@
 
     async function resolveDrivePlayableUrl(item, { forTvCast = false } = {}) {
       if (!forTvCast && item.driveStreamUrl) return item.driveStreamUrl;
-      const fileId = item.driveFileId || String(item.id || '').replace(/^gd_/, '');
+      const fileId = item.driveFileId || String(item.id || '').replace(/^(?:gd_|rm_)/, '');
       if (!fileId) throw new Error('Missing Drive file ID.');
+
+      if (item.source === 'driveRoom' || item.roomCode) {
+        const resp = await fetch(`${API_BASE}/api/rooms/stream-ticket`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: item.roomCode || activeSharedRoom?.roomCode || '',
+            driveFolderId: item.driveFolderId || activeSharedRoom?.driveFolderId || '',
+            pinHash: item.pinHash ?? activeSharedRoom?.pinHash ?? '',
+            fileId
+          })
+        });
+        const ticketData = await resp.json().catch(() => ({}));
+        if (!resp.ok || !ticketData?.stream_path) {
+          throw new Error(ticketData?.error || 'Could not start Room video stream.');
+        }
+        return `${API_BASE}${ticketData.stream_path}`;
+      }
+
       const token = await ensureDriveToken({ interactive: true });
       if (!forTvCast && navigator.serviceWorker?.controller) {
         navigator.serviceWorker.controller.postMessage({
@@ -9826,7 +10096,8 @@
       delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
       delBtn.addEventListener('click', e => {
         e.stopPropagation();
-        deleteDriveVideo(item);
+        if (item.source === 'driveRoom') deleteRoomVideo(item);
+        else deleteDriveVideo(item);
       });
       thumbWrap.append(delBtn);
 
@@ -9897,6 +10168,12 @@
     }
 
     function renderDriveTab() {
+      syncDriveSubModeUi();
+      if (driveSubMode === 'rooms') {
+        refreshRoomHostStatus();
+        renderRecentRooms();
+        return;
+      }
       if (!driveGuestGate || !driveContent || !driveResultsEl || !driveEmptyEl) return;
       const signedIn = Boolean(currentUser);
       driveGuestGate.hidden = signedIn;
@@ -9910,6 +10187,615 @@
       for (const item of userDriveVideos) {
         driveResultsEl.append(buildDriveVideoCard(item));
       }
+    }
+
+    // ==================== SHARED WATCH ROOMS (400 GB HOST DRIVE POOL) ====================
+
+    let driveSubMode = 'personal';
+    let activeSharedRoom = null;
+    let roomVideos = [];
+    let sharedRoomUnsubscribe = null;
+    let activeRoomUploadXhr = null;
+    let roomUploadCancelled = false;
+    const RECENT_ROOMS_KEY = 'clearplay_recent_rooms';
+
+    const driveTabPersonalBtn = document.querySelector('#drive-tab-personal');
+    const driveTabRoomsBtn = document.querySelector('#drive-tab-rooms');
+    const drivePersonalWrap = document.querySelector('#drive-personal-wrap');
+    const driveRoomsWrap = document.querySelector('#drive-rooms-wrap');
+    const roomStatusRefreshBtn = document.querySelector('#room-status-refresh-btn');
+    const roomHostPill = document.querySelector('#room-host-pill');
+    const roomHostQuotaFill = document.querySelector('#room-host-quota-fill');
+    const roomHostQuotaTxt = document.querySelector('#room-host-quota-txt');
+    const roomHostAuthBtn = document.querySelector('#room-host-auth-btn');
+    const roomSetupGuide = document.querySelector('#room-setup-guide');
+    const roomLobby = document.querySelector('#room-lobby');
+    const roomRecentWrap = document.querySelector('#room-recent-wrap');
+    const roomRecentList = document.querySelector('#room-recent-list');
+    const joinRoomCodeInput = document.querySelector('#join-room-code');
+    const joinRoomPinInput = document.querySelector('#join-room-pin');
+    const joinRoomNameInput = document.querySelector('#join-room-name');
+    const joinRoomBtn = document.querySelector('#join-room-btn');
+    const createRoomNameInput = document.querySelector('#create-room-name');
+    const createRoomPinInput = document.querySelector('#create-room-pin');
+    const createRoomBtn = document.querySelector('#create-room-btn');
+    const roomActivePanel = document.querySelector('#room-active-panel');
+    const activeRoomTitle = document.querySelector('#active-room-title');
+    const activeRoomCode = document.querySelector('#active-room-code');
+    const roomCopyLinkBtn = document.querySelector('#room-copy-link-btn');
+    const roomSyncBtn = document.querySelector('#room-sync-btn');
+    const roomLeaveBtn = document.querySelector('#room-leave-btn');
+    const roomUploadZone = document.querySelector('#room-upload-zone');
+    const roomFileInput = document.querySelector('#room-file-input');
+    const roomPickBtn = document.querySelector('#room-pick-btn');
+    const roomProgressCard = document.querySelector('#room-progress-card');
+    const roomProgressName = document.querySelector('#room-progress-name');
+    const roomProgressPct = document.querySelector('#room-progress-pct');
+    const roomProgressFill = document.querySelector('#room-progress-fill');
+    const roomProgressDetail = document.querySelector('#room-progress-detail');
+    const roomCancelBtn = document.querySelector('#room-cancel-btn');
+    const roomResultsEl = document.querySelector('#room-results');
+    const roomEmptyEl = document.querySelector('#room-empty');
+    const roomStatusEl = document.querySelector('#room-status');
+
+    if (joinRoomNameInput) {
+      joinRoomNameInput.value = localStorage.getItem('clearplay_room_member_name') || '';
+    }
+
+    function syncDriveSubModeUi() {
+      const isRooms = driveSubMode === 'rooms';
+      if (driveTabPersonalBtn) {
+        driveTabPersonalBtn.classList.toggle('active', !isRooms);
+        driveTabPersonalBtn.setAttribute('aria-selected', String(!isRooms));
+      }
+      if (driveTabRoomsBtn) {
+        driveTabRoomsBtn.classList.toggle('active', isRooms);
+        driveTabRoomsBtn.setAttribute('aria-selected', String(isRooms));
+      }
+      if (drivePersonalWrap) drivePersonalWrap.hidden = isRooms;
+      if (driveRoomsWrap) driveRoomsWrap.hidden = !isRooms;
+    }
+
+    function switchDriveSubMode(mode = 'personal') {
+      driveSubMode = mode === 'rooms' ? 'rooms' : 'personal';
+      renderDriveTab();
+    }
+
+    if (driveTabPersonalBtn) driveTabPersonalBtn.addEventListener('click', () => switchDriveSubMode('personal'));
+    if (driveTabRoomsBtn) driveTabRoomsBtn.addEventListener('click', () => switchDriveSubMode('rooms'));
+
+    async function sha256Hex(raw) {
+      const val = String(raw || '').trim();
+      if (!val) return '';
+      const bytes = new TextEncoder().encode(val);
+      const buf = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function readRecentRooms() {
+      try {
+        const list = JSON.parse(localStorage.getItem(RECENT_ROOMS_KEY) || '[]');
+        return Array.isArray(list) ? list : [];
+      } catch (_) { return []; }
+    }
+
+    function saveRecentRoom(room) {
+      if (!room?.roomCode) return;
+      const entry = {
+        roomCode: room.roomCode,
+        roomName: room.roomName || 'Watch Room',
+        pinHash: room.pinHash || ''
+      };
+      const next = [entry, ...readRecentRooms().filter(r => r.roomCode !== entry.roomCode)].slice(0, 6);
+      try { localStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(next)); } catch (_) {}
+      renderRecentRooms();
+    }
+
+    function renderRecentRooms() {
+      if (!roomRecentWrap || !roomRecentList) return;
+      const list = readRecentRooms();
+      roomRecentWrap.hidden = !list.length || Boolean(activeSharedRoom);
+      roomRecentList.replaceChildren();
+      for (const r of list) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'room-recent-chip';
+        chip.textContent = `${r.roomName} · ${r.roomCode}`;
+        chip.addEventListener('click', () => {
+          joinSharedRoom(r.roomCode, '', joinRoomNameInput?.value || '', r.pinHash || '');
+        });
+        roomRecentList.append(chip);
+      }
+    }
+
+    function setRoomStatus(msg = '', isError = false) {
+      if (!roomStatusEl) return;
+      roomStatusEl.textContent = msg;
+      roomStatusEl.classList.toggle('error', Boolean(isError));
+    }
+
+    async function refreshRoomHostStatus() {
+      if (!roomHostPill || !roomHostQuotaTxt) return;
+      try {
+        const resp = await fetch(`${API_BASE}/api/rooms/status`);
+        const st = await resp.json();
+        if (!st.configured) {
+          roomHostPill.textContent = 'Setup Required';
+          roomHostPill.classList.remove('connected');
+          roomHostQuotaTxt.textContent = 'Host needs to add OAuth credentials on Render server once.';
+          if (roomHostAuthBtn) roomHostAuthBtn.hidden = true;
+          if (roomSetupGuide) {
+            roomSetupGuide.hidden = false;
+            roomSetupGuide.innerHTML =
+              `<strong>One-time Host Setup (to let friends upload into your 400 GB Drive):</strong><br>` +
+              `1. Open <a href="https://console.cloud.google.com/apis/credentials?project=clearplay-yt" target="_blank" rel="noopener">Google Cloud Credentials ↗</a> &rarr; <strong>+ Create Credentials &rarr; OAuth client ID</strong> (Web application).<br>` +
+              `2. Add this Authorized Redirect URI:<br><code>${st.callback_url || 'https://clearplay.onrender.com/api/rooms/host-oauth/callback'}</code><br>` +
+              `3. Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in Render Environment Variables.<br>` +
+              `4. Refresh here and click <strong>Authorize Host Drive</strong>.`;
+          }
+          return;
+        }
+        if (roomSetupGuide) roomSetupGuide.hidden = true;
+        if (!st.host_connected) {
+          roomHostPill.textContent = 'Needs Host Sign-In';
+          roomHostPill.classList.remove('connected');
+          roomHostQuotaTxt.textContent = 'Host needs to authorize their 400 GB Google Drive once.';
+          if (roomHostAuthBtn) {
+            roomHostAuthBtn.hidden = false;
+            roomHostAuthBtn.href = `${API_BASE}/api/rooms/host-oauth/start?redirect=${encodeURIComponent(location.origin)}`;
+          }
+          return;
+        }
+        roomHostPill.textContent = st.has_env_refresh ? '24/7 Active' : 'Active (Temp)';
+        roomHostPill.classList.add('connected');
+        if (roomHostAuthBtn) {
+          roomHostAuthBtn.hidden = true;
+          roomHostAuthBtn.href = `${API_BASE}/api/rooms/host-oauth/start?redirect=${encodeURIComponent(location.origin)}`;
+        }
+        const q = st.quota || {};
+        const usage = Number(q.usage || 0);
+        const limitB = Number(q.limit || 0);
+        if (limitB > 0) {
+          const pct = Math.min(100, Math.max(0, (usage / limitB) * 100));
+          if (roomHostQuotaFill) roomHostQuotaFill.style.width = `${pct.toFixed(1)}%`;
+          roomHostQuotaTxt.textContent = `${formatFileSize(usage)} used of ${formatFileSize(limitB)} (${formatFileSize(Math.max(0, limitB - usage))} free)${st.host_email ? ` · ${st.host_email}` : ''}`;
+        } else {
+          roomHostQuotaTxt.textContent = st.error ? `Host connected (${st.error})` : 'Host shared Drive is ready for rooms.';
+        }
+      } catch (_) {
+        roomHostPill.textContent = 'Server Waking';
+        roomHostPill.classList.remove('connected');
+        roomHostQuotaTxt.textContent = 'Could not reach room backend right now.';
+      }
+    }
+
+    if (roomStatusRefreshBtn) {
+      roomStatusRefreshBtn.addEventListener('click', refreshRoomHostStatus);
+    }
+
+    function renderRoomVideosGrid() {
+      if (!roomResultsEl || !roomEmptyEl) return;
+      roomResultsEl.replaceChildren();
+      roomEmptyEl.hidden = roomVideos.length > 0;
+      for (const item of roomVideos) {
+        roomResultsEl.append(buildDriveVideoCard({
+          ...item,
+          source: 'driveRoom',
+          roomCode: activeSharedRoom?.roomCode || item.roomCode,
+          driveFolderId: activeSharedRoom?.driveFolderId || item.driveFolderId,
+          pinHash: activeSharedRoom?.pinHash ?? ''
+        }));
+      }
+    }
+
+    function enterActiveRoomView(roomMeta) {
+      activeSharedRoom = roomMeta;
+      if (roomLobby) roomLobby.hidden = true;
+      if (roomRecentWrap) roomRecentWrap.hidden = true;
+      if (roomActivePanel) roomActivePanel.hidden = false;
+      if (activeRoomTitle) activeRoomTitle.textContent = roomMeta.roomName || 'Watch Room';
+      if (activeRoomCode) activeRoomCode.textContent = roomMeta.roomCode;
+      setRoomStatus('');
+
+      if (sharedRoomUnsubscribe) { sharedRoomUnsubscribe(); sharedRoomUnsubscribe = null; }
+      const q = fsQuery(collection(db, 'drive_rooms', roomMeta.roomCode, 'videos'), orderBy('createdAt', 'desc'), limit(100));
+      sharedRoomUnsubscribe = onSnapshot(q, snap => {
+        roomVideos = snap.docs.map(d => ({
+          ...d.data(),
+          source: 'driveRoom',
+          roomCode: roomMeta.roomCode,
+          driveFolderId: roomMeta.driveFolderId,
+          pinHash: roomMeta.pinHash || ''
+        }));
+        renderRoomVideosGrid();
+      }, err => {
+        console.warn('Room listener error:', err);
+      });
+    }
+
+    function leaveSharedRoom() {
+      if (sharedRoomUnsubscribe) { sharedRoomUnsubscribe(); sharedRoomUnsubscribe = null; }
+      activeSharedRoom = null;
+      roomVideos = [];
+      if (roomActivePanel) roomActivePanel.hidden = true;
+      if (roomLobby) roomLobby.hidden = false;
+      renderRecentRooms();
+      setRoomStatus('');
+    }
+
+    if (roomLeaveBtn) roomLeaveBtn.addEventListener('click', leaveSharedRoom);
+
+    async function createSharedRoom() {
+      const roomName = (createRoomNameInput?.value || '').trim() || 'Watch Room';
+      const rawPin = (createRoomPinInput?.value || '').trim();
+      setRoomStatus('Creating Room on Host Drive…');
+      try {
+        const pinHash = await sha256Hex(rawPin);
+        const resp = await fetch(`${API_BASE}/api/rooms/create`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomName,
+            pinHash,
+            hostName: currentUser?.displayName || 'Host'
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.roomCode || !data?.driveFolderId) {
+          throw new Error(data?.error || 'Could not create Room. Check Host Drive setup above.');
+        }
+
+        const nowMs = Date.now();
+        const roomDoc = {
+          roomCode: data.roomCode,
+          roomName: data.roomName || roomName,
+          driveFolderId: data.driveFolderId,
+          pinHash,
+          hostName: currentUser?.displayName || 'Host',
+          hostUid: currentUser?.uid || '',
+          createdAt: nowMs,
+          updatedAt: nowMs
+        };
+        await setDoc(doc(db, 'drive_rooms', data.roomCode), roomDoc);
+        saveRecentRoom(roomDoc);
+        if (createRoomNameInput) createRoomNameInput.value = '';
+        if (createRoomPinInput) createRoomPinInput.value = '';
+        showToast(`Room ${data.roomCode} created!`);
+        enterActiveRoomView(roomDoc);
+      } catch (err) {
+        setRoomStatus(err?.message || 'Could not create room.', true);
+      }
+    }
+
+    async function joinSharedRoom(codeRaw, pinRaw = '', memberName = '', preHashedPin = '') {
+      const roomCode = String(codeRaw || '').trim().toUpperCase();
+      if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) {
+        setRoomStatus('Enter a valid Room Code (4–16 letters/numbers).', true);
+        return;
+      }
+      const cleanName = String(memberName || '').trim() || 'Room Member';
+      try { localStorage.setItem('clearplay_room_member_name', cleanName); } catch (_) {}
+
+      setRoomStatus(`Joining Room ${roomCode}…`);
+      try {
+        const snap = await getDoc(doc(db, 'drive_rooms', roomCode));
+        if (!snap.exists()) {
+          throw new Error(`Room "${roomCode}" not found.`);
+        }
+        const roomData = snap.data();
+        const pinHash = preHashedPin || await sha256Hex(pinRaw);
+        if (roomData.pinHash && roomData.pinHash !== pinHash) {
+          if (joinRoomCodeInput) joinRoomCodeInput.value = roomCode;
+          throw new Error('Incorrect Room PIN. Please enter the right PIN to join.');
+        }
+
+        const verifyResp = await fetch(`${API_BASE}/api/rooms/verify`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode,
+            driveFolderId: roomData.driveFolderId,
+            pinHash: roomData.pinHash || ''
+          })
+        });
+        const verifyJson = await verifyResp.json().catch(() => ({}));
+        if (!verifyResp.ok) {
+          throw new Error(verifyJson?.error || 'Room verification failed on Host server.');
+        }
+
+        const joinedRoom = { ...roomData, pinHash: roomData.pinHash || '' };
+        saveRecentRoom(joinedRoom);
+        showToast(`Joined ${joinedRoom.roomName || roomCode}`);
+        enterActiveRoomView(joinedRoom);
+      } catch (err) {
+        setRoomStatus(err?.message || 'Could not join room.', true);
+      }
+    }
+
+    if (createRoomBtn) createRoomBtn.addEventListener('click', createSharedRoom);
+    if (joinRoomBtn) {
+      joinRoomBtn.addEventListener('click', () => {
+        joinSharedRoom(joinRoomCodeInput?.value, joinRoomPinInput?.value, joinRoomNameInput?.value);
+      });
+    }
+
+    if (roomCopyLinkBtn) {
+      roomCopyLinkBtn.addEventListener('click', async () => {
+        if (!activeSharedRoom?.roomCode) return;
+        const shareUrl = `${location.origin}/?room=${encodeURIComponent(activeSharedRoom.roomCode)}`;
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          showToast(`Invite link copied! (Code: ${activeSharedRoom.roomCode})`);
+        } catch (_) {
+          prompt('Copy this Room invite link:', shareUrl);
+        }
+      });
+    }
+
+    async function syncActiveRoomFiles() {
+      if (!activeSharedRoom) return;
+      setRoomStatus('Syncing room files with Host Google Drive…');
+      try {
+        const resp = await fetch(`${API_BASE}/api/rooms/list-files`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: activeSharedRoom.roomCode,
+            driveFolderId: activeSharedRoom.driveFolderId,
+            pinHash: activeSharedRoom.pinHash || ''
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data?.error || 'Could not sync room files.');
+        const remoteFiles = Array.isArray(data.files) ? data.files : [];
+        const existingById = new Map(roomVideos.map(x => [x.driveFileId, x]));
+        for (const rf of remoteFiles) {
+          const prev = existingById.get(rf.id);
+          const durMs = Number(rf.videoMediaMetadata?.durationMillis || 0);
+          const entry = {
+            id: `rm_${rf.id}`,
+            driveFileId: rf.id,
+            source: 'driveRoom',
+            roomCode: activeSharedRoom.roomCode,
+            title: prev?.title || rf.name.replace(/\.[^.]+$/, '') || rf.name,
+            fileName: rf.name,
+            author: prev?.author || (rf.appProperties?.uploadedBy ? `Uploaded by ${rf.appProperties.uploadedBy}` : 'Shared Room'),
+            uploadedBy: prev?.uploadedBy || rf.appProperties?.uploadedBy || 'Room Member',
+            mimeType: rf.mimeType || prev?.mimeType || 'video/mp4',
+            sizeBytes: Number(rf.size || prev?.sizeBytes || 0),
+            duration: (durMs > 0 ? Math.floor(durMs / 1000) : null) ?? prev?.duration ?? null,
+            width: rf.videoMediaMetadata?.width || prev?.width || null,
+            height: rf.videoMediaMetadata?.height || prev?.height || null,
+            thumbnail: prev?.thumbnail || '',
+            published: rf.createdTime || prev?.published || '',
+            createdAt: prev?.createdAt || (rf.createdTime ? new Date(rf.createdTime).getTime() : Date.now())
+          };
+          setDoc(doc(db, 'drive_rooms', activeSharedRoom.roomCode, 'videos', rf.id), entry, { merge: true }).catch(() => {});
+        }
+        setRoomStatus('');
+        refreshRoomHostStatus();
+      } catch (err) {
+        setRoomStatus(err?.message || 'Could not sync room files.', true);
+      }
+    }
+
+    if (roomSyncBtn) roomSyncBtn.addEventListener('click', syncActiveRoomFiles);
+
+    async function uploadVideoToRoom(file) {
+      if (!file || !activeSharedRoom) return;
+      if (activeRoomUploadXhr || activeDriveUploadXhr) {
+        showToast('An upload is already in progress.');
+        return;
+      }
+
+      roomUploadCancelled = false;
+      const uploaderName = (joinRoomNameInput?.value || currentUser?.displayName || 'Room Member').trim().slice(0, 60);
+      if (roomProgressCard) roomProgressCard.hidden = false;
+      if (roomProgressName) roomProgressName.textContent = file.name;
+      if (roomProgressPct) roomProgressPct.textContent = '0%';
+      if (roomProgressFill) roomProgressFill.style.width = '0%';
+      if (roomProgressDetail) roomProgressDetail.textContent = `Preparing ${formatFileSize(file.size)}…`;
+      setRoomStatus('');
+
+      try {
+        const localMeta = await captureLocalVideoMeta(file);
+        const mimeType = file.type || (file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
+
+        const initResp = await fetch(`${API_BASE}/api/rooms/upload-init`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: activeSharedRoom.roomCode,
+            driveFolderId: activeSharedRoom.driveFolderId,
+            pinHash: activeSharedRoom.pinHash || '',
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType,
+            uploaderName
+          })
+        });
+        const initJson = await initResp.json().catch(() => ({}));
+        if (!initResp.ok || !initJson?.sessionUrl) {
+          throw new Error(initJson?.error || 'Could not start upload to Host Drive.');
+        }
+
+        const sessionUrl = initJson.sessionUrl;
+        const startedAt = Date.now();
+        let offset = 0;
+        let uploadedFile = null;
+
+        while (offset < file.size) {
+          if (roomUploadCancelled) throw new DOMException('Cancelled', 'AbortError');
+          const end = Math.min(offset + DRIVE_CHUNK_BYTES, file.size);
+          const chunk = file.slice(offset, end);
+
+          let chunkResult = null;
+          let lastChunkErr = null;
+          for (let retry = 0; retry < 3; retry++) {
+            try {
+              chunkResult = await new Promise((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                activeRoomUploadXhr = xhr;
+                xhr.open('PUT', sessionUrl, true);
+                xhr.setRequestHeader('Content-Range', `bytes ${offset}-${end - 1}/${file.size}`);
+                xhr.upload.onprogress = evt => {
+                  if (evt.lengthComputable) {
+                    const totalSent = offset + evt.loaded;
+                    const pct = Math.min(99.9, (totalSent / file.size) * 100);
+                    const elapsedSec = Math.max(0.5, (Date.now() - startedAt) / 1000);
+                    const speedMbps = (totalSent / (1024 * 1024)) / elapsedSec;
+                    if (roomProgressPct) roomProgressPct.textContent = `${pct.toFixed(1)}%`;
+                    if (roomProgressFill) roomProgressFill.style.width = `${pct.toFixed(1)}%`;
+                    if (roomProgressDetail) {
+                      roomProgressDetail.textContent = `${formatFileSize(totalSent)} / ${formatFileSize(file.size)} · ${speedMbps.toFixed(1)} MB/s`;
+                    }
+                  }
+                };
+                xhr.onload = () => {
+                  if (activeRoomUploadXhr === xhr) activeRoomUploadXhr = null;
+                  if (xhr.status === 200 || xhr.status === 201) {
+                    try { resolve({ done: true, file: JSON.parse(xhr.responseText || '{}') }); }
+                    catch (_) { resolve({ done: true, file: {} }); }
+                  } else if (xhr.status === 308) {
+                    resolve({ done: false });
+                  } else {
+                    reject(new Error(`Upload failed (HTTP ${xhr.status}).`));
+                  }
+                };
+                xhr.onerror = () => {
+                  if (activeRoomUploadXhr === xhr) activeRoomUploadXhr = null;
+                  reject(new Error('Network error during room upload.'));
+                };
+                xhr.onabort = () => {
+                  if (activeRoomUploadXhr === xhr) activeRoomUploadXhr = null;
+                  reject(new DOMException('Cancelled', 'AbortError'));
+                };
+                xhr.send(chunk);
+              });
+              break;
+            } catch (err) {
+              if (err?.name === 'AbortError' || roomUploadCancelled) throw err;
+              lastChunkErr = err;
+              await new Promise(r => setTimeout(r, 1500 * (retry + 1)));
+            }
+          }
+          if (!chunkResult) throw (lastChunkErr || new Error('Room upload failed after retries.'));
+          if (chunkResult.done) {
+            uploadedFile = chunkResult.file;
+            break;
+          }
+          offset = end;
+        }
+
+        if (!uploadedFile?.id) throw new Error('Room upload finished without a Drive file ID.');
+
+        const metaW = uploadedFile.videoMediaMetadata?.width || localMeta.width || null;
+        const metaH = uploadedFile.videoMediaMetadata?.height || localMeta.height || null;
+        const metaDurMs = Number(uploadedFile.videoMediaMetadata?.durationMillis || 0);
+        const durationSec = metaDurMs > 0 ? Math.floor(metaDurMs / 1000) : localMeta.duration;
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '') || file.name;
+
+        const roomVideoDoc = {
+          id: `rm_${uploadedFile.id}`,
+          driveFileId: uploadedFile.id,
+          source: 'driveRoom',
+          roomCode: activeSharedRoom.roomCode,
+          title: cleanTitle,
+          fileName: uploadedFile.name || file.name,
+          author: `Uploaded by ${uploaderName}`,
+          uploadedBy: uploaderName,
+          mimeType: uploadedFile.mimeType || mimeType,
+          sizeBytes: Number(uploadedFile.size || file.size),
+          duration: durationSec,
+          width: metaW,
+          height: metaH,
+          thumbnail: localMeta.thumbnail || '',
+          published: new Date().toISOString(),
+          createdAt: Date.now()
+        };
+
+        await setDoc(doc(db, 'drive_rooms', activeSharedRoom.roomCode, 'videos', uploadedFile.id), roomVideoDoc, { merge: true });
+        if (roomProgressPct) roomProgressPct.textContent = '100%';
+        if (roomProgressFill) roomProgressFill.style.width = '100%';
+        if (roomProgressDetail) roomProgressDetail.textContent = `${formatFileSize(roomVideoDoc.sizeBytes)} shared with Room ${activeSharedRoom.roomCode}!`;
+        setTimeout(() => { if (roomProgressCard) roomProgressCard.hidden = true; }, 2200);
+        showToast('Video shared to Room!');
+        refreshRoomHostStatus();
+      } catch (err) {
+        if (roomProgressCard) roomProgressCard.hidden = true;
+        if (err?.name === 'AbortError') {
+          showToast('Room upload cancelled.');
+        } else {
+          setRoomStatus(err?.message || 'Room upload failed.', true);
+          showToast(err?.message || 'Room upload failed.');
+        }
+      } finally {
+        if (roomFileInput) roomFileInput.value = '';
+      }
+    }
+
+    async function deleteRoomVideo(item) {
+      if (!item?.driveFileId || !activeSharedRoom) return;
+      const sizeTxt = item.sizeBytes ? ` (${formatFileSize(item.sizeBytes)})` : '';
+      if (!confirm(`Delete "${item.title}" from Room ${activeSharedRoom.roomCode}${sizeTxt} and free Host Drive space?`)) return;
+      try {
+        const resp = await fetch(`${API_BASE}/api/rooms/delete-file`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode: activeSharedRoom.roomCode,
+            driveFolderId: activeSharedRoom.driveFolderId,
+            pinHash: activeSharedRoom.pinHash || '',
+            fileId: item.driveFileId
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data?.error || 'Could not delete video from Host Drive.');
+        await deleteDoc(doc(db, 'drive_rooms', activeSharedRoom.roomCode, 'videos', item.driveFileId));
+        showToast('Video deleted from Room & Host Drive — space freed!');
+        refreshRoomHostStatus();
+      } catch (err) {
+        showToast(err?.message || 'Could not delete room video.');
+      }
+    }
+
+    if (roomPickBtn && roomFileInput) {
+      roomPickBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        roomFileInput.click();
+      });
+    }
+    if (roomUploadZone && roomFileInput) {
+      roomUploadZone.addEventListener('click', () => roomFileInput.click());
+      roomUploadZone.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          roomFileInput.click();
+        }
+      });
+      roomUploadZone.addEventListener('dragover', e => {
+        e.preventDefault();
+        roomUploadZone.classList.add('dragover');
+      });
+      roomUploadZone.addEventListener('dragleave', () => {
+        roomUploadZone.classList.remove('dragover');
+      });
+      roomUploadZone.addEventListener('drop', e => {
+        e.preventDefault();
+        roomUploadZone.classList.remove('dragover');
+        const dropped = e.dataTransfer?.files?.[0];
+        if (dropped) uploadVideoToRoom(dropped);
+      });
+      roomFileInput.addEventListener('change', () => {
+        const picked = roomFileInput.files?.[0];
+        if (picked) uploadVideoToRoom(picked);
+      });
+    }
+    if (roomCancelBtn) {
+      roomCancelBtn.addEventListener('click', () => {
+        roomUploadCancelled = true;
+        if (activeRoomUploadXhr) activeRoomUploadXhr.abort();
+      });
     }
 
     if (driveConnectBtn) {
@@ -10117,18 +11003,19 @@
       if (watchLaterBtn) watchLaterBtn.hidden = isDriveItem;
 
       if (isDriveItem) {
-        document.querySelector('#video-author').textContent = item.author || 'My Google Drive · Original Quality';
+        document.querySelector('#video-author').textContent = item.author || (item.source === 'driveRoom' ? `Room ${item.roomCode || ''} · Original Quality` : 'My Google Drive · Original Quality');
         const resTxt = item.width && item.height ? `${item.width}×${item.height} Original` : 'Original Quality';
         const sizeTxt = item.sizeBytes ? formatFileSize(item.sizeBytes) : '';
         const ageTxt = item.published ? relativeTime(item.published) : '';
         document.querySelector('#video-stats').textContent = [resTxt, sizeTxt, ageTxt].filter(Boolean).join(' · ');
         const avatarEl = document.querySelector('#channel-avatar');
-        if (avatarEl) avatarEl.textContent = 'G';
-        suggestionTitle.textContent = 'More from My Drive';
+        if (avatarEl) avatarEl.textContent = item.source === 'driveRoom' ? 'R' : 'G';
+        suggestionTitle.textContent = item.source === 'driveRoom' ? `More in Room ${item.roomCode || ''}` : 'More from My Drive';
         suggestionList.replaceChildren();
         playlistLayout.hidden = true;
         suggestionList.hidden = false;
-        for (const other of userDriveVideos.filter(d => d.id !== item.id).slice(0, 8)) {
+        const pool = item.source === 'driveRoom' ? roomVideos : userDriveVideos;
+        for (const other of pool.filter(d => d.id !== item.id).slice(0, 8)) {
           suggestionList.append(buildDriveVideoCard(other));
         }
         mountDriveVideoPlayer(item, resumeAt);
@@ -12222,6 +13109,7 @@
     const initialQuery = params.get('q');
     const initialPlaylist = params.get('list') || '';
     const initialTab = params.get('tab');
+    const initialRoom = (params.get('room') || '').trim().toUpperCase();
     if (initial && /^[\w-]{11}$/.test(initial)) {
       loadPlayer({ id: initial, title: 'YouTube video', author: '', playlistId: initialPlaylist });
     } else if (initialPlaylist) {
@@ -12236,6 +13124,17 @@
       queryInput.value = initialQuery;
       syncClearBtn();
       search(initialQuery);
+    } else if (initialRoom) {
+      driveSubMode = 'rooms';
+      switchTab('drive', false);
+      if (joinRoomCodeInput) joinRoomCodeInput.value = initialRoom;
+      const savedRoom = readRecentRooms().find(r => r.roomCode === initialRoom);
+      if (savedRoom) {
+        joinSharedRoom(savedRoom.roomCode, '', joinRoomNameInput?.value || '', savedRoom.pinHash || '');
+      }
+    } else if (initialTab === 'rooms') {
+      driveSubMode = 'rooms';
+      switchTab('drive', false);
     } else if (initialTab && ['subscriptions', 'history', 'watchlater', 'drive'].includes(initialTab)) {
       switchTab(initialTab, false);
     }
