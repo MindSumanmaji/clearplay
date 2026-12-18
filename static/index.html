@@ -4660,24 +4660,94 @@
       letter-spacing: 0.08em;
     }
     .room-recent-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .joined-room-card {
+      position: relative;
       display: flex;
+      align-items: stretch;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(46, 242, 184, 0.1), rgba(16, 21, 34, 0.92));
+      border: 1px solid rgba(46, 242, 184, 0.34);
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .joined-room-card:hover {
+      transform: translateY(-1px);
+      border-color: var(--accent);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
+    }
+    .joined-room-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      padding: 14px 40px 14px 16px;
+      background: transparent;
+      border: 0;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .joined-room-head {
+      display: flex;
+      align-items: center;
       gap: 8px;
       flex-wrap: wrap;
-      margin-bottom: 16px;
     }
-    .room-recent-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 7px 12px;
+    .joined-room-pill {
+      padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--text);
+      background: rgba(46, 242, 184, 0.18);
+      border: 1px solid rgba(46, 242, 184, 0.42);
+      color: var(--accent);
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
     }
-    .room-recent-chip:hover { border-color: var(--accent); color: var(--accent); }
+    .joined-room-code {
+      font-family: monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .joined-room-name {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.3;
+      word-break: break-word;
+    }
+    .joined-room-foot {
+      font-size: 12px;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .joined-room-remove {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(8, 11, 18, 0.55);
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .joined-room-remove:hover {
+      color: #ff7b8a;
+      border-color: rgba(255, 107, 129, 0.45);
+    }
 
     /* ==========================================================================
        MOBILE & TABLET RESPONSIVE OVERRIDES (Studio 2.0)
@@ -5112,7 +5182,7 @@
 
           <div id="room-lobby">
             <div id="room-recent-wrap" hidden>
-              <p class="room-panel-sub" style="margin-bottom:8px;">Recent Rooms:</p>
+              <p class="room-panel-sub" style="margin-bottom:10px;color:var(--text);font-weight:700;">Joined Rooms — Tap a room to view videos &amp; upload:</p>
               <div id="room-recent-list" class="room-recent-strip"></div>
             </div>
 
@@ -5154,7 +5224,7 @@
               <div class="section-actions" style="flex-wrap:wrap;">
                 <button id="room-copy-link-btn" class="ghost-btn" type="button">🔗 Copy Invite Link</button>
                 <button id="room-sync-btn" class="ghost-btn" type="button">↻ Sync</button>
-                <button id="room-leave-btn" class="ghost-btn danger" type="button">Leave Room</button>
+                <button id="room-leave-btn" class="ghost-btn" type="button">← All Joined Rooms</button>
               </div>
             </div>
 
@@ -9877,12 +9947,10 @@
             try {
               chunkResult = await sendDriveChunkXhr(sessionUrl, chunk, offset, end, file.size, totalSent => {
                 const pct = Math.min(99.9, (totalSent / file.size) * 100);
-                const elapsedSec = Math.max(0.5, (Date.now() - startedAt) / 1000);
-                const speedMbps = (totalSent / (1024 * 1024)) / elapsedSec;
                 if (driveProgressPct) driveProgressPct.textContent = `${pct.toFixed(1)}%`;
                 if (driveProgressFill) driveProgressFill.style.width = `${pct.toFixed(1)}%`;
                 if (driveProgressDetail) {
-                  driveProgressDetail.textContent = `${formatFileSize(totalSent)} / ${formatFileSize(file.size)} · ${speedMbps.toFixed(1)} MB/s`;
+                  driveProgressDetail.textContent = formatUploadProgressDetail(totalSent, file.size, startedAt);
                 }
               });
               break;
@@ -10306,20 +10374,63 @@
       renderRecentRooms();
     }
 
+    function removeJoinedRoom(roomCode) {
+      const code = String(roomCode || '').trim().toUpperCase();
+      if (!code) return;
+      const next = readRecentRooms().filter(r => r.roomCode !== code);
+      try { localStorage.setItem(RECENT_ROOMS_KEY, JSON.stringify(next)); } catch (_) {}
+      renderRecentRooms();
+    }
+
     function renderRecentRooms() {
       if (!roomRecentWrap || !roomRecentList) return;
       const list = readRecentRooms();
       roomRecentWrap.hidden = !list.length || Boolean(activeSharedRoom);
       roomRecentList.replaceChildren();
       for (const r of list) {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'room-recent-chip';
-        chip.textContent = `${r.roomName} · ${r.roomCode}`;
-        chip.addEventListener('click', () => {
-          joinSharedRoom(r.roomCode, '', joinRoomNameInput?.value || '', r.pinHash || '');
+        const card = document.createElement('div');
+        card.className = 'joined-room-card';
+
+        const mainBtn = document.createElement('button');
+        mainBtn.type = 'button';
+        mainBtn.className = 'joined-room-main';
+
+        const head = document.createElement('div');
+        head.className = 'joined-room-head';
+        const pill = document.createElement('span');
+        pill.className = 'joined-room-pill';
+        pill.textContent = 'Joined Room';
+        const codeEl = document.createElement('span');
+        codeEl.className = 'joined-room-code';
+        codeEl.textContent = r.roomCode;
+        head.append(pill, codeEl);
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'joined-room-name';
+        nameEl.textContent = r.roomName || 'Watch Room';
+
+        const foot = document.createElement('div');
+        foot.className = 'joined-room-foot';
+        foot.textContent = 'Tap to open videos & upload →';
+
+        mainBtn.append(head, nameEl, foot);
+        mainBtn.addEventListener('click', () => {
+          joinSharedRoom(r.roomCode, '', joinRoomNameInput?.value || '', r.pinHash || '', true);
         });
-        roomRecentList.append(chip);
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'joined-room-remove';
+        removeBtn.title = `Remove ${r.roomName || r.roomCode}`;
+        removeBtn.setAttribute('aria-label', `Remove ${r.roomName || r.roomCode} from Joined Rooms`);
+        removeBtn.textContent = '×';
+        removeBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          removeJoinedRoom(r.roomCode);
+        });
+
+        card.append(mainBtn, removeBtn);
+        roomRecentList.append(card);
       }
     }
 
@@ -10482,7 +10593,7 @@
       }
     }
 
-    async function joinSharedRoom(codeRaw, pinRaw = '', memberName = '', preHashedPin = '') {
+    async function joinSharedRoom(codeRaw, pinRaw = '', memberName = '', preHashedPin = '', openAfterJoin = false) {
       const roomCode = String(codeRaw || '').trim().toUpperCase();
       if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) {
         setRoomStatus('Enter a valid Room Code (4–16 letters/numbers).', true);
@@ -10520,8 +10631,17 @@
 
         const joinedRoom = { ...roomData, pinHash: roomData.pinHash || '' };
         saveRecentRoom(joinedRoom);
-        showToast(`Joined ${joinedRoom.roomName || roomCode}`);
-        enterActiveRoomView(joinedRoom);
+        if (joinRoomCodeInput) joinRoomCodeInput.value = '';
+        if (joinRoomPinInput) joinRoomPinInput.value = '';
+        if (openAfterJoin) {
+          showToast(`Opened ${joinedRoom.roomName || roomCode}`);
+          enterActiveRoomView(joinedRoom);
+        } else {
+          renderRecentRooms();
+          if (roomRecentWrap) roomRecentWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          setRoomStatus(`Joined "${joinedRoom.roomName || roomCode}" — tap the Joined Room card above to view videos & upload.`);
+          showToast(`Joined "${joinedRoom.roomName || roomCode}"!`);
+        }
       } catch (err) {
         setRoomStatus(err?.message || 'Could not join room.', true);
       }
@@ -10657,12 +10777,10 @@
                   if (evt.lengthComputable) {
                     const totalSent = offset + evt.loaded;
                     const pct = Math.min(99.9, (totalSent / file.size) * 100);
-                    const elapsedSec = Math.max(0.5, (Date.now() - startedAt) / 1000);
-                    const speedMbps = (totalSent / (1024 * 1024)) / elapsedSec;
                     if (roomProgressPct) roomProgressPct.textContent = `${pct.toFixed(1)}%`;
                     if (roomProgressFill) roomProgressFill.style.width = `${pct.toFixed(1)}%`;
                     if (roomProgressDetail) {
-                      roomProgressDetail.textContent = `${formatFileSize(totalSent)} / ${formatFileSize(file.size)} · ${speedMbps.toFixed(1)} MB/s`;
+                      roomProgressDetail.textContent = formatUploadProgressDetail(totalSent, file.size, startedAt);
                     }
                   }
                 };
@@ -11747,6 +11865,32 @@
       if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
       if (n >= 1024 * 1024) return `~${(n / (1024 * 1024)).toFixed(1)} MB`;
       return `~${Math.max(1, Math.round(n / 1024))} KB`;
+    }
+
+    function formatEta(seconds) {
+      const s = Math.max(0, Math.round(Number(seconds) || 0));
+      if (s < 60) return `${s}s`;
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const remS = s % 60;
+      if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+      return remS > 0 ? `${m}m ${remS}s` : `${m}m`;
+    }
+
+    function formatUploadProgressDetail(sentBytes, totalBytes, startedAtMs) {
+      const sent = Math.max(0, Number(sentBytes || 0));
+      const total = Math.max(0, Number(totalBytes || 0));
+      const elapsedSec = (Date.now() - startedAtMs) / 1000;
+      const bytesPerSec = elapsedSec >= 0.5 ? (sent / elapsedSec) : 0;
+      const speedMbps = bytesPerSec / (1024 * 1024);
+      const remainingBytes = Math.max(0, total - sent);
+      let etaText = 'Calculating time left…';
+      if (remainingBytes <= 0) {
+        etaText = 'Finishing…';
+      } else if (elapsedSec >= 1.5 && bytesPerSec > 1024) {
+        etaText = `~${formatEta(remainingBytes / bytesPerSec)} left`;
+      }
+      return `${formatFileSize(sent)} / ${formatFileSize(total)} · ${speedMbps.toFixed(1)} MB/s · ${etaText}`;
     }
 
     function closeDownloadModal() {
@@ -13153,7 +13297,7 @@
       if (joinRoomCodeInput) joinRoomCodeInput.value = initialRoom;
       const savedRoom = readRecentRooms().find(r => r.roomCode === initialRoom);
       if (savedRoom) {
-        joinSharedRoom(savedRoom.roomCode, '', joinRoomNameInput?.value || '', savedRoom.pinHash || '');
+        joinSharedRoom(savedRoom.roomCode, '', joinRoomNameInput?.value || '', savedRoom.pinHash || '', true);
       }
     } else if (initialTab === 'rooms') {
       driveSubMode = 'rooms';
