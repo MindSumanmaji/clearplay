@@ -1,4 +1,4 @@
-const CACHE_NAME = 'clearplay-shell-v45';
+const CACHE_NAME = 'clearplay-shell-v46';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -28,7 +28,9 @@ self.addEventListener('message', event => {
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(SHELL_ASSETS))
+      .then(cache => Promise.all(
+        SHELL_ASSETS.map(asset => cache.add(new Request(asset, { cache: 'reload' })))
+      ))
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
@@ -71,9 +73,14 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__/')) return;
 
-  // Network-first with cache fallback so updates arrive immediately while still working offline
+  // Network-first with HTTP cache bypass on HTML/navigation so updates arrive immediately
+  const isHtmlShell = req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html';
+  const networkFetch = isHtmlShell
+    ? fetch(url.href, { cache: 'no-store' })
+    : fetch(req);
+
   event.respondWith(
-    fetch(req)
+    networkFetch
       .then(resp => {
         if (resp && resp.status === 200 && resp.type === 'basic') {
           const copy = resp.clone();

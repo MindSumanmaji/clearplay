@@ -13766,8 +13766,26 @@
 
     // PWA Service Worker & Install Prompt
     if ('serviceWorker' in navigator) {
+      const hadSwController = Boolean(navigator.serviceWorker.controller);
+      let swReloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadSwController || swReloading) return;
+        if (driveUploadCtrl.active || roomUploadCtrl.active) {
+          showToast('New Clearplay update installed — finish or pause upload then refresh.');
+          return;
+        }
+        swReloading = true;
+        location.reload();
+      });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+          .then(reg => {
+            reg.update().catch(() => {});
+            document.addEventListener('visibilitychange', () => {
+              if (document.visibilityState === 'visible') reg.update().catch(() => {});
+            });
+          })
+          .catch(() => {});
       });
     }
 
