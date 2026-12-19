@@ -2455,6 +2455,154 @@ def rooms_delete_file():
         return jsonify({"error": str(err)}), 502
 
 
+@app.post("/api/rooms/import-from-drive")
+def rooms_import_from_drive():
+    """Instant move (same Google account) or server-side copy (cross-account) from Personal Drive to a Room."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    file_id = str(data.get("fileId") or "").strip()
+    source_token = str(data.get("sourceAccessToken") or "").strip()
+    remove_original = bool(data.get("removeOriginal", True))
+    uploader_name = str(data.get("uploaderName") or "Room Member").strip()[:60] or "Room Member"
+
+    if not _DRIVE_FILE_ID.fullmatch(file_id):
+        return jsonify({"error": "Invalid Drive file ID."}), 400
+    if not source_token:
+        return jsonify({"error": "Personal Google Drive sign-in is required."}), 401
+
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+
+        def _get_email(token_val):
+            try:
+                r = requests.get(
+                    "https://www.googleapis.com/drive/v3/about",
+                    params={"fields": "user(emailAddress)"},
+                    headers={"Authorization": f"Bearer {token_val}"},
+                    timeout=(4, 8),
+                )
+                if r.ok:
+                    return ((r.json().get("user") or {}).get("emailAddress") or "").strip().lower()
+            except Exception:
+                pass
+            return ""
+
+        host_email = _get_email(tok)
+        source_email = _get_email(source_token)
+        same_account = bool(host_email and source_email and host_email == source_email)
+
+        app_props = {"roomCode": room_code, "uploadedBy": uploader_name}
+        file_fields = "id,name,size,mimeType,createdTime,videoMediaMetadata,parents,trashed"
+
+        if same_account and remove_original:
+            for try_tok in (tok, source_token):
+                meta_resp = requests.get(
+                    f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+                    params={"fields": file_fields},
+                    headers={"Authorization": f"Bearer {try_tok}"},
+                    timeout=(5, 12),
+                )
+                if not meta_resp.ok:
+                    continue
+                meta = meta_resp.json()
+                if meta.get("trashed"):
+                    return jsonify({"error": "This file is in Trash in Google Drive."}), 404
+                parents = meta.get("parents") or []
+                if folder_id in parents:
+                    return jsonify({
+                        "ok": True,
+                        "mode": "moved",
+                        "file": meta,
+                        "sourceFileId": file_id,
+                        "removedOriginal": False,
+                    })
+                patch_params = {"addParents": folder_id, "fields": file_fields}
+                other_parents = [p for p in parents if p != folder_id]
+                if other_parents:
+                    patch_params["removeParents"] = ",".join(other_parents)
+                patch_resp = requests.patch(
+                    f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+                    params=patch_params,
+                    headers={"Authorization": f"Bearer {try_tok}", "Content-Type": "application/json"},
+                    json={"appProperties": app_props},
+                    timeout=(6, 15),
+                )
+                if patch_resp.ok:
+                    return jsonify({
+                        "ok": True,
+                        "mode": "moved",
+                        "file": patch_resp.json(),
+                        "sourceFileId": file_id,
+                        "removedOriginal": False,
+                    })
+
+        src_resp = requests.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+            params={"fields": "id,name,size,mimeType,createdTime,videoMediaMetadata,trashed"},
+            headers={"Authorization": f"Bearer {source_token}"},
+            timeout=(5, 12),
+        )
+        if src_resp.status_code == 404:
+            return jsonify({"error": "Video file was not found in your Personal Google Drive."}), 404
+        if not src_resp.ok:
+            return jsonify({"error": f"Could not access Personal Drive video (HTTP {src_resp.status_code})."}), 403
+        src_meta = src_resp.json()
+        if src_meta.get("trashed"):
+            return jsonify({"error": "This video is in Trash in your Personal Drive."}), 404
+
+        if not same_account and host_email:
+            perm_resp = requests.post(
+                f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}/permissions",
+                params={"sendNotificationEmail": "false"},
+                headers={"Authorization": f"Bearer {source_token}", "Content-Type": "application/json"},
+                json={"role": "reader", "type": "user", "emailAddress": host_email},
+                timeout=(5, 12),
+            )
+            if not perm_resp.ok and perm_resp.status_code not in (400, 409):
+                return jsonify({"error": f"Could not share video permission with Host Drive (HTTP {perm_resp.status_code})."}), 502
+
+        copy_resp = requests.post(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}/copy",
+            params={"fields": "id,name,size,mimeType,createdTime,videoMediaMetadata"},
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+            json={
+                "name": src_meta.get("name") or "video.mp4",
+                "parents": [folder_id],
+                "description": f"Shifted to Clearplay Room {room_code} by {uploader_name}",
+                "appProperties": app_props,
+            },
+            timeout=(8, 30),
+        )
+        if not copy_resp.ok:
+            return jsonify({"error": f"Google Drive server copy failed (HTTP {copy_resp.status_code}): {copy_resp.text[:160]}"}), 502
+
+        copied_file = copy_resp.json()
+        removed_original = False
+        if remove_original and copied_file.get("id") and copied_file.get("id") != file_id:
+            del_src = requests.delete(
+                f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+                headers={"Authorization": f"Bearer {source_token}"},
+                timeout=(5, 12),
+            )
+            if del_src.status_code in (200, 204, 404):
+                removed_original = True
+
+        return jsonify({
+            "ok": True,
+            "mode": "copied",
+            "file": copied_file,
+            "sourceFileId": file_id,
+            "removedOriginal": removed_original,
+        })
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
 @app.get("/health")
 def health():
     return jsonify({

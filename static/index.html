@@ -4606,6 +4606,97 @@
       border-color: #ef4444;
     }
     .card-delete-drive-btn svg { width: 15px; height: 15px; }
+    .card-shift-btn {
+      position: absolute;
+      top: 8px;
+      right: 84px;
+      z-index: 3;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(11, 12, 16, 0.82);
+      backdrop-filter: blur(6px);
+      color: #7dd3fc;
+      display: grid;
+      place-items: center;
+      transition: all 0.15s;
+    }
+    .card-shift-btn:hover {
+      background: var(--accent);
+      color: var(--accent-dark);
+      border-color: var(--accent);
+    }
+    .card-shift-btn svg { width: 15px; height: 15px; }
+    .shift-room-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 210px;
+      overflow-y: auto;
+      margin-bottom: 12px;
+    }
+    .shift-room-option {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .shift-room-option:hover {
+      border-color: rgba(46, 242, 184, 0.5);
+    }
+    .shift-room-option.active {
+      background: rgba(46, 242, 184, 0.14);
+      border-color: var(--accent);
+    }
+    .shift-room-opt-name {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .shift-room-opt-code {
+      font-family: monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(46, 242, 184, 0.12);
+    }
+    .shift-check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      margin: 12px 0;
+      cursor: pointer;
+    }
+    .shift-check-row input {
+      margin-top: 2px;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+    }
+    .shift-status {
+      min-height: 18px;
+      font-size: 12.5px;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    .shift-status.error { color: #ff7b8a; }
 
     .mobile-nav-grid { grid-template-columns: repeat(5, 1fr); }
 
@@ -5657,6 +5748,35 @@
       </div>
       <div id="dl-list" class="dl-list"></div>
       <button id="dl-retry-btn" class="dl-retry-btn" type="button" hidden>Retry loading qualities</button>
+    </section>
+  </div>
+
+  <!-- Shift Personal Drive Video to Room Modal -->
+  <div id="shift-room-modal" class="modal-backdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="shift-modal-title">
+      <div class="modal-head">
+        <h2 id="shift-modal-title">Shift Video to Room</h2>
+        <button id="close-shift-room-modal" class="close" type="button" aria-label="Close shift modal">×</button>
+      </div>
+      <div class="dl-preview">
+        <img id="shift-thumb" class="dl-thumb" src="" alt="" />
+        <div class="dl-preview-info">
+          <p id="shift-video-title" class="dl-preview-title">Select destination room…</p>
+          <p id="shift-video-meta" class="dl-preview-author"></p>
+        </div>
+      </div>
+      <p class="room-panel-sub" style="margin:12px 0 8px;">Choose a Joined Room (0 MB phone data used):</p>
+      <div id="shift-room-list" class="shift-room-list"></div>
+      <div class="room-field-row">
+        <input id="shift-room-code" class="room-input code-input" type="text" maxlength="12" placeholder="Or enter Room Code" autocomplete="off" />
+        <input id="shift-room-pin" class="room-input" type="password" maxlength="20" placeholder="PIN (if required)" autocomplete="off" />
+      </div>
+      <label class="shift-check-row">
+        <input id="shift-remove-original" type="checkbox" checked />
+        <span><strong>Move cleanly (recommended):</strong> Remove from My Personal Drive after shifting so it stays only in the Room (instant 1-sec move if same Google account).</span>
+      </label>
+      <div id="shift-room-status" class="shift-status"></div>
+      <button id="shift-room-submit-btn" class="primary" type="button" style="width:100%;">Shift Video to Room →</button>
     </section>
   </div>
 
@@ -10598,6 +10718,20 @@
       });
       thumbWrap.append(dlCardBtn);
 
+      if (item.source !== 'driveRoom' && !item.roomCode) {
+        const shiftBtn = document.createElement('button');
+        shiftBtn.type = 'button';
+        shiftBtn.className = 'card-shift-btn';
+        shiftBtn.title = 'Shift / Send video to a Shared Room';
+        shiftBtn.setAttribute('aria-label', 'Shift video to Room');
+        shiftBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+        shiftBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          openShiftRoomModal(item);
+        });
+        thumbWrap.append(shiftBtn);
+      }
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'card-delete-drive-btn';
@@ -11086,6 +11220,203 @@
         setRoomStatus(err?.message || 'Could not join room.', true);
       }
     }
+
+    const shiftRoomModal = document.querySelector('#shift-room-modal');
+    const closeShiftRoomModalBtn = document.querySelector('#close-shift-room-modal');
+    const shiftThumb = document.querySelector('#shift-thumb');
+    const shiftVideoTitle = document.querySelector('#shift-video-title');
+    const shiftVideoMeta = document.querySelector('#shift-video-meta');
+    const shiftRoomList = document.querySelector('#shift-room-list');
+    const shiftRoomCodeInput = document.querySelector('#shift-room-code');
+    const shiftRoomPinInput = document.querySelector('#shift-room-pin');
+    const shiftRemoveOriginalChk = document.querySelector('#shift-remove-original');
+    const shiftRoomStatus = document.querySelector('#shift-room-status');
+    const shiftRoomSubmitBtn = document.querySelector('#shift-room-submit-btn');
+    let activeShiftTarget = null;
+    let selectedShiftPinHash = '';
+
+    function setShiftStatus(msg = '', isError = false) {
+      if (!shiftRoomStatus) return;
+      shiftRoomStatus.classList.toggle('error', Boolean(isError));
+      shiftRoomStatus.textContent = msg;
+    }
+
+    function closeShiftRoomModal() {
+      if (shiftRoomModal) shiftRoomModal.hidden = true;
+      activeShiftTarget = null;
+      selectedShiftPinHash = '';
+      setShiftStatus('');
+    }
+
+    function openShiftRoomModal(item) {
+      if (!item?.driveFileId || !shiftRoomModal) return;
+      activeShiftTarget = item;
+      selectedShiftPinHash = '';
+      if (shiftThumb) {
+        if (item.thumbnail) {
+          shiftThumb.src = item.thumbnail;
+          shiftThumb.style.objectFit = 'cover';
+          shiftThumb.style.padding = '0';
+          shiftThumb.style.opacity = '1';
+        } else {
+          shiftThumb.src = '/icon-512.png';
+          shiftThumb.style.objectFit = 'contain';
+          shiftThumb.style.padding = '8px';
+          shiftThumb.style.opacity = '0.5';
+        }
+      }
+      if (shiftVideoTitle) shiftVideoTitle.textContent = item.title || item.fileName || 'Drive Video';
+      if (shiftVideoMeta) {
+        shiftVideoMeta.textContent = [
+          item.sizeBytes ? formatFileSize(item.sizeBytes) : '',
+          item.width && item.height ? `${item.width}×${item.height}` : ''
+        ].filter(Boolean).join(' · ') || 'Personal Google Drive';
+      }
+      if (shiftRoomCodeInput) shiftRoomCodeInput.value = '';
+      if (shiftRoomPinInput) shiftRoomPinInput.value = '';
+      if (shiftRemoveOriginalChk) shiftRemoveOriginalChk.checked = true;
+      setShiftStatus('');
+
+      const savedRooms = readRecentRooms();
+      if (shiftRoomList) {
+        shiftRoomList.replaceChildren();
+        if (!savedRooms.length) {
+          const emptyHint = document.createElement('p');
+          emptyHint.className = 'room-panel-sub';
+          emptyHint.textContent = 'No Joined Rooms saved yet — enter any Room Code & PIN below.';
+          shiftRoomList.append(emptyHint);
+        } else {
+          savedRooms.forEach((r, idx) => {
+            const opt = document.createElement('button');
+            opt.type = 'button';
+            opt.className = 'shift-room-option';
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'shift-room-opt-name';
+            nameSpan.textContent = r.roomName || 'Watch Room';
+            const codeSpan = document.createElement('span');
+            codeSpan.className = 'shift-room-opt-code';
+            codeSpan.textContent = r.roomCode;
+            opt.append(nameSpan, codeSpan);
+
+            const selectOpt = () => {
+              shiftRoomList.querySelectorAll('.shift-room-option').forEach(el => el.classList.remove('active'));
+              opt.classList.add('active');
+              if (shiftRoomCodeInput) shiftRoomCodeInput.value = r.roomCode;
+              selectedShiftPinHash = r.pinHash || '';
+              if (shiftRoomPinInput) shiftRoomPinInput.value = '';
+            };
+            opt.addEventListener('click', selectOpt);
+            if (idx === 0) selectOpt();
+            shiftRoomList.append(opt);
+          });
+        }
+      }
+      shiftRoomModal.hidden = false;
+    }
+
+    if (closeShiftRoomModalBtn) closeShiftRoomModalBtn.addEventListener('click', closeShiftRoomModal);
+    if (shiftRoomModal) {
+      shiftRoomModal.addEventListener('click', e => {
+        if (e.target === shiftRoomModal) closeShiftRoomModal();
+      });
+    }
+    if (shiftRoomCodeInput) {
+      shiftRoomCodeInput.addEventListener('input', () => {
+        selectedShiftPinHash = '';
+        shiftRoomList?.querySelectorAll('.shift-room-option').forEach(el => el.classList.remove('active'));
+      });
+    }
+
+    async function executeShiftVideoToRoom() {
+      const item = activeShiftTarget;
+      if (!item?.driveFileId || !currentUser) return;
+      const roomCode = String(shiftRoomCodeInput?.value || '').trim().toUpperCase();
+      if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) {
+        setShiftStatus('Select a Joined Room or enter a valid Room Code.', true);
+        return;
+      }
+
+      const rawPin = String(shiftRoomPinInput?.value || '').trim();
+      const removeOriginal = Boolean(shiftRemoveOriginalChk?.checked);
+      if (shiftRoomSubmitBtn) shiftRoomSubmitBtn.disabled = true;
+      setShiftStatus(`Checking Room ${roomCode}…`);
+
+      try {
+        const snap = await getDoc(doc(db, 'drive_rooms', roomCode));
+        if (!snap.exists()) {
+          throw new Error(`Room "${roomCode}" was not found.`);
+        }
+        const roomData = snap.data();
+        const savedMatch = readRecentRooms().find(r => r.roomCode === roomCode);
+        const pinHash = rawPin ? await sha256Hex(rawPin) : (selectedShiftPinHash || savedMatch?.pinHash || '');
+        if (roomData.pinHash && roomData.pinHash !== pinHash) {
+          throw new Error('Incorrect Room PIN. Enter the PIN above and retry.');
+        }
+
+        const sourceToken = await ensureDriveToken({ interactive: true });
+        setShiftStatus(`Shifting "${item.title || item.fileName}" to ${roomData.roomName || roomCode}…`);
+        const uploaderName = (joinRoomNameInput?.value || currentUser?.displayName || 'Host').trim().slice(0, 60);
+
+        const resp = await fetch(`${API_BASE}/api/rooms/import-from-drive`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode,
+            driveFolderId: roomData.driveFolderId,
+            pinHash: roomData.pinHash || '',
+            fileId: item.driveFileId,
+            sourceAccessToken: sourceToken,
+            removeOriginal,
+            uploaderName
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.file?.id) {
+          throw new Error(data?.error || 'Could not shift video to Room.');
+        }
+
+        const targetFile = data.file;
+        const roomVideoDoc = {
+          id: `rm_${targetFile.id}`,
+          driveFileId: targetFile.id,
+          source: 'driveRoom',
+          roomCode,
+          title: item.title || (targetFile.name || 'Video').replace(/\.[^.]+$/, ''),
+          fileName: targetFile.name || item.fileName || 'video.mp4',
+          author: `Uploaded by ${uploaderName}`,
+          uploadedBy: uploaderName,
+          mimeType: targetFile.mimeType || item.mimeType || 'video/mp4',
+          sizeBytes: Number(targetFile.size || item.sizeBytes || 0),
+          duration: item.duration || null,
+          width: targetFile.videoMediaMetadata?.width || item.width || null,
+          height: targetFile.videoMediaMetadata?.height || item.height || null,
+          thumbnail: item.thumbnail || '',
+          published: targetFile.createdTime || item.published || new Date().toISOString(),
+          createdAt: Date.now()
+        };
+
+        await setDoc(doc(db, 'drive_rooms', roomCode, 'videos', targetFile.id), roomVideoDoc, { merge: true });
+        saveRecentRoom({ ...roomData, pinHash: roomData.pinHash || '' });
+
+        if (data.mode === 'moved' || data.removedOriginal) {
+          await deleteDoc(doc(db, 'users', currentUser.uid, 'driveVideos', item.driveFileId)).catch(() => {});
+          userDriveVideos = userDriveVideos.filter(x => x.driveFileId !== item.driveFileId);
+          refreshDriveQuota();
+          renderDriveTab();
+        }
+
+        const actionVerb = data.mode === 'moved' ? 'Moved' : (data.removedOriginal ? 'Moved' : 'Copied');
+        const targetLabel = roomData.roomName || roomCode;
+        closeShiftRoomModal();
+        showToast(`${actionVerb} "${roomVideoDoc.title}" to ${targetLabel}!`);
+      } catch (err) {
+        setShiftStatus(err?.message || 'Could not shift video to Room.', true);
+      } finally {
+        if (shiftRoomSubmitBtn) shiftRoomSubmitBtn.disabled = false;
+      }
+    }
+
+    if (shiftRoomSubmitBtn) shiftRoomSubmitBtn.addEventListener('click', executeShiftVideoToRoom);
 
     if (createRoomBtn) createRoomBtn.addEventListener('click', createSharedRoom);
     if (joinRoomBtn) {
