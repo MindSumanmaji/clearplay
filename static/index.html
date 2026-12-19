@@ -4543,6 +4543,41 @@
       opacity: 0.45;
       cursor: not-allowed;
     }
+    .drive-resume-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 13px 16px;
+      margin-bottom: 14px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(251, 191, 36, 0.14), rgba(16, 21, 34, 0.92));
+      border: 1px solid rgba(251, 191, 36, 0.44);
+    }
+    .drive-resume-copy {
+      flex: 1;
+      min-width: 200px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .drive-resume-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #fde68a;
+    }
+    .drive-resume-sub {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .drive-resume-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
 
     .card-badge.drive {
       background: rgba(56, 189, 248, 0.92);
@@ -5158,6 +5193,17 @@
               <button id="drive-pick-btn" class="primary" type="button">Choose Video File</button>
             </div>
 
+            <div id="drive-resume-banner" class="drive-resume-banner" hidden>
+              <div class="drive-resume-copy">
+                <span class="drive-resume-title">Unfinished upload saved</span>
+                <span id="drive-resume-text" class="drive-resume-sub">Select the same video file to continue where it stopped.</span>
+              </div>
+              <div class="drive-resume-actions">
+                <button id="drive-resume-pick-btn" class="ghost-btn drive-pause-btn is-resume" type="button">↻ Select File to Resume</button>
+                <button id="drive-resume-discard-btn" class="ghost-btn danger" type="button">Discard</button>
+              </div>
+            </div>
+
             <div id="drive-progress-card" class="drive-progress-card" hidden>
               <div class="drive-progress-head">
                 <p id="drive-progress-name" class="drive-progress-name">Uploading…</p>
@@ -5268,6 +5314,17 @@
               <h3>Upload Video to This Room (Original Quality)</h3>
               <p>Uploads directly to the Host's shared Drive folder (5–15 GB supported). Everyone inside this room sees it live once finished.</p>
               <button id="room-pick-btn" class="primary" type="button">Choose Video to Share</button>
+            </div>
+
+            <div id="room-resume-banner" class="drive-resume-banner" hidden>
+              <div class="drive-resume-copy">
+                <span class="drive-resume-title">Unfinished room upload saved</span>
+                <span id="room-resume-text" class="drive-resume-sub">Select the same video file to continue where it stopped.</span>
+              </div>
+              <div class="drive-resume-actions">
+                <button id="room-resume-pick-btn" class="ghost-btn drive-pause-btn is-resume" type="button">↻ Select File to Resume</button>
+                <button id="room-resume-discard-btn" class="ghost-btn danger" type="button">Discard</button>
+              </div>
             </div>
 
             <div id="room-progress-card" class="drive-progress-card" hidden>
@@ -9704,6 +9761,98 @@
       syncUploadPauseUi(ctrl, false);
     }
 
+    const UPLOAD_RESUME_STORE_KEY = 'clearplay_resumable_uploads';
+    const UPLOAD_RESUME_MAX_AGE_MS = 6 * 24 * 60 * 60 * 1000;
+
+    function readUploadResumeMap() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(UPLOAD_RESUME_STORE_KEY) || '{}');
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function writeUploadResumeMap(map) {
+      try { localStorage.setItem(UPLOAD_RESUME_STORE_KEY, JSON.stringify(map || {})); } catch (_) {}
+    }
+
+    function getSavedUploadSession(scopeKey) {
+      if (!scopeKey) return null;
+      const map = readUploadResumeMap();
+      const entry = map[scopeKey];
+      if (!entry?.sessionUrl || !entry?.fileSize) return null;
+      if (Date.now() - Number(entry.savedAt || 0) > UPLOAD_RESUME_MAX_AGE_MS) {
+        delete map[scopeKey];
+        writeUploadResumeMap(map);
+        return null;
+      }
+      return entry;
+    }
+
+    function saveUploadSession(scopeKey, entry) {
+      if (!scopeKey || !entry?.sessionUrl) return;
+      const map = readUploadResumeMap();
+      map[scopeKey] = {
+        ...entry,
+        offset: Math.max(0, Number(entry.offset || 0)),
+        savedAt: Date.now()
+      };
+      writeUploadResumeMap(map);
+    }
+
+    function updateSavedUploadOffset(scopeKey, offset) {
+      if (!scopeKey) return;
+      const map = readUploadResumeMap();
+      if (!map[scopeKey]) return;
+      map[scopeKey].offset = Math.max(0, Number(offset || 0));
+      map[scopeKey].savedAt = Date.now();
+      writeUploadResumeMap(map);
+    }
+
+    function clearSavedUploadSession(scopeKey) {
+      if (!scopeKey) return;
+      const map = readUploadResumeMap();
+      if (!(scopeKey in map)) return;
+      delete map[scopeKey];
+      writeUploadResumeMap(map);
+    }
+
+    function isSameUploadFile(saved, file) {
+      if (!saved || !file) return false;
+      return saved.fileName === file.name
+        && Number(saved.fileSize) === Number(file.size)
+        && Number(saved.lastModified) === Number(file.lastModified);
+    }
+
+    function getDriveResumeScopeKey() {
+      return currentUser?.uid ? `drive:${currentUser.uid}` : '';
+    }
+
+    function getRoomResumeScopeKey() {
+      return activeSharedRoom?.roomCode ? `room:${activeSharedRoom.roomCode}` : '';
+    }
+
+    function renderUploadResumeBanner(scopeKey, bannerEl, textEl, isBusy = false) {
+      if (!bannerEl) return;
+      if (isBusy || !scopeKey) {
+        bannerEl.hidden = true;
+        return;
+      }
+      const saved = getSavedUploadSession(scopeKey);
+      if (!saved) {
+        bannerEl.hidden = true;
+        return;
+      }
+      const pct = saved.fileSize > 0
+        ? Math.min(99.9, (Number(saved.offset || 0) / Number(saved.fileSize)) * 100)
+        : 0;
+      if (textEl) {
+        textEl.textContent = `${saved.fileName} · ${formatFileSize(saved.offset || 0)} / ${formatFileSize(saved.fileSize)} saved (${pct.toFixed(1)}%). Select the same file to continue.`;
+      }
+      bannerEl.hidden = false;
+    }
+
     function parseDriveRangeOffset(rangeHeader) {
       if (!rangeHeader) return null;
       const m = String(rangeHeader).match(/bytes=\d+-(\d+)/i);
@@ -9729,6 +9878,8 @@
             let committed = null;
             try { committed = parseDriveRangeOffset(xhr.getResponseHeader('Range')); } catch (_) {}
             settle({ done: false, offset: committed !== null ? committed : fallbackOffset });
+          } else if (xhr.status === 404 || xhr.status === 410) {
+            settle({ done: false, offset: 0, expired: true });
           } else {
             settle({ done: false, offset: fallbackOffset });
           }
@@ -9759,6 +9910,10 @@
     const driveFileInput = document.querySelector('#drive-file-input');
     const drivePickBtn = document.querySelector('#drive-pick-btn');
     const driveProgressCard = document.querySelector('#drive-progress-card');
+    const driveResumeBanner = document.querySelector('#drive-resume-banner');
+    const driveResumeText = document.querySelector('#drive-resume-text');
+    const driveResumePickBtn = document.querySelector('#drive-resume-pick-btn');
+    const driveResumeDiscardBtn = document.querySelector('#drive-resume-discard-btn');
     const driveProgressName = document.querySelector('#drive-progress-name');
     const driveProgressPct = document.querySelector('#drive-progress-pct');
     const driveProgressFill = document.querySelector('#drive-progress-fill');
@@ -10039,27 +10194,40 @@
       });
     }
 
-    async function runResumableUploadLoop({ sessionUrl, file, ctrl, pctEl, fillEl, detailEl }) {
+    async function runResumableUploadLoop({ sessionUrl, file, ctrl, pctEl, fillEl, detailEl, initialOffset = 0, onSaveOffset = null }) {
+      let offset = Math.min(file.size, Math.max(0, Number(initialOffset || 0)));
       let segmentStartedAt = Date.now();
-      let segmentStartBytes = 0;
-      let offset = 0;
+      let segmentStartBytes = offset;
       let uploadedFile = null;
+      if (offset > 0) {
+        const initPct = Math.min(99.9, (offset / file.size) * 100);
+        if (pctEl) pctEl.textContent = `${initPct.toFixed(1)}%`;
+        if (fillEl) fillEl.style.width = `${initPct.toFixed(1)}%`;
+        if (detailEl) detailEl.textContent = `Resuming from ${formatFileSize(offset)} / ${formatFileSize(file.size)}…`;
+      }
       if (ctrl.ui.pauseBtn) ctrl.ui.pauseBtn.disabled = false;
 
       while (offset < file.size) {
         if (ctrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
         if (ctrl.paused) {
+          if (typeof onSaveOffset === 'function') onSaveOffset(offset);
           await waitWhileUploadPaused(ctrl, offset, file.size);
           if (detailEl) detailEl.textContent = `Resuming from ${formatFileSize(offset)} / ${formatFileSize(file.size)}…`;
           const probed = await queryDriveUploadOffset(sessionUrl, file.size, offset, ctrl);
           if (ctrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
           if (ctrl.paused) continue;
+          if (probed.expired) {
+            const expErr = new Error('Upload session expired on Google Drive. Select the file again to restart.');
+            expErr._sessionExpired = true;
+            throw expErr;
+          }
           if (probed.done) {
             uploadedFile = probed.file;
             break;
           }
           if (Number.isFinite(probed.offset) && probed.offset >= 0 && probed.offset <= file.size) {
             offset = probed.offset;
+            if (typeof onSaveOffset === 'function') onSaveOffset(offset);
           }
           const resumePct = Math.min(99.9, (offset / file.size) * 100);
           if (pctEl) pctEl.textContent = `${resumePct.toFixed(1)}%`;
@@ -10112,6 +10280,7 @@
         offset = Number.isFinite(chunkResult.committedOffset) && chunkResult.committedOffset > offset
           ? Math.min(file.size, chunkResult.committedOffset)
           : end;
+        if (typeof onSaveOffset === 'function') onSaveOffset(offset);
       }
 
       if (ctrl.ui.pauseBtn) ctrl.ui.pauseBtn.disabled = true;
@@ -10133,10 +10302,12 @@
         return;
       }
 
+      const scopeKey = getDriveResumeScopeKey();
       driveUploadCtrl.active = true;
       driveUploadCtrl.paused = false;
       driveUploadCtrl.cancelled = false;
       syncUploadPauseUi(driveUploadCtrl, false);
+      if (driveResumeBanner) driveResumeBanner.hidden = true;
       if (drivePauseBtn) drivePauseBtn.disabled = true;
       if (driveProgressCard) driveProgressCard.hidden = false;
       if (driveProgressName) driveProgressName.textContent = file.name;
@@ -10146,45 +10317,80 @@
 
       try {
         const localMeta = await captureLocalVideoMeta(file);
-        const folderId = await ensureClearplayDriveFolder(token);
         const mimeType = file.type || (file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
+        const saved = getSavedUploadSession(scopeKey);
+        let sessionUrl = '';
+        let initialOffset = 0;
+        let uploadedDriveFile = null;
 
-        const initResp = await driveApiFetch(
-          'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,createdTime,videoMediaMetadata',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json; charset=UTF-8',
-              'X-Upload-Content-Type': mimeType,
-              'X-Upload-Content-Length': String(file.size)
-            },
-            body: JSON.stringify({
-              name: file.name,
-              parents: [folderId],
-              description: 'Uploaded via Clearplay Studio (Original Quality)'
-            })
-          },
-          token
-        );
-
-        if (!initResp.ok) {
-          const errTxt = await initResp.text();
-          throw new Error(`Could not start Drive upload (${initResp.status}): ${errTxt.slice(0, 120)}`);
+        if (isSameUploadFile(saved, file)) {
+          if (driveProgressDetail) driveProgressDetail.textContent = 'Checking saved upload progress…';
+          const probed = await queryDriveUploadOffset(saved.sessionUrl, file.size, Number(saved.offset || 0), driveUploadCtrl);
+          if (driveUploadCtrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
+          if (probed.done) {
+            uploadedDriveFile = probed.file;
+          } else if (probed.expired) {
+            clearSavedUploadSession(scopeKey);
+            showToast('Saved upload session expired — starting fresh.');
+          } else {
+            sessionUrl = saved.sessionUrl;
+            initialOffset = Math.min(file.size, Math.max(0, Number(probed.offset ?? saved.offset ?? 0)));
+            showToast(`Resuming "${file.name}" from ${formatFileSize(initialOffset)}!`);
+          }
         }
 
-        const sessionUrl = initResp.headers.get('Location');
-        if (!sessionUrl) throw new Error('Google Drive did not return a resumable upload session URL.');
+        if (!uploadedDriveFile && !sessionUrl) {
+          const folderId = await ensureClearplayDriveFolder(token);
+          const initResp = await driveApiFetch(
+            'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,createdTime,videoMediaMetadata',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json; charset=UTF-8',
+                'X-Upload-Content-Type': mimeType,
+                'X-Upload-Content-Length': String(file.size)
+              },
+              body: JSON.stringify({
+                name: file.name,
+                parents: [folderId],
+                description: 'Uploaded via Clearplay Studio (Original Quality)'
+              })
+            },
+            token
+          );
 
-        const uploadedDriveFile = await runResumableUploadLoop({
-          sessionUrl,
-          file,
-          ctrl: driveUploadCtrl,
-          pctEl: driveProgressPct,
-          fillEl: driveProgressFill,
-          detailEl: driveProgressDetail
-        });
+          if (!initResp.ok) {
+            const errTxt = await initResp.text();
+            throw new Error(`Could not start Drive upload (${initResp.status}): ${errTxt.slice(0, 120)}`);
+          }
+
+          sessionUrl = initResp.headers.get('Location');
+          if (!sessionUrl) throw new Error('Google Drive did not return a resumable upload session URL.');
+          saveUploadSession(scopeKey, {
+            sessionUrl,
+            fileName: file.name,
+            fileSize: file.size,
+            lastModified: file.lastModified,
+            mimeType,
+            offset: 0
+          });
+        }
+
+        if (!uploadedDriveFile) {
+          uploadedDriveFile = await runResumableUploadLoop({
+            sessionUrl,
+            file,
+            ctrl: driveUploadCtrl,
+            pctEl: driveProgressPct,
+            fillEl: driveProgressFill,
+            detailEl: driveProgressDetail,
+            initialOffset,
+            onSaveOffset: off => updateSavedUploadOffset(scopeKey, off)
+          });
+        }
 
         if (!uploadedDriveFile?.id) throw new Error('Upload finished without a Drive file ID.');
+        clearSavedUploadSession(scopeKey);
 
         const metaW = uploadedDriveFile.videoMediaMetadata?.width || localMeta.width || null;
         const metaH = uploadedDriveFile.videoMediaMetadata?.height || localMeta.height || null;
@@ -10222,7 +10428,9 @@
         renderDriveTab();
       } catch (err) {
         if (driveProgressCard) driveProgressCard.hidden = true;
+        if (err?._sessionExpired) clearSavedUploadSession(scopeKey);
         if (err?.name === 'AbortError') {
+          clearSavedUploadSession(scopeKey);
           showToast('Upload cancelled.');
         } else {
           showToast(err?.message || 'Drive upload failed.');
@@ -10230,6 +10438,7 @@
         }
       } finally {
         resetUploadControl(driveUploadCtrl);
+        renderUploadResumeBanner(getDriveResumeScopeKey(), driveResumeBanner, driveResumeText, false);
         if (driveFileInput) driveFileInput.value = '';
       }
     }
@@ -10482,6 +10691,7 @@
 
       syncDriveConnectionUi();
       refreshDriveQuota();
+      renderUploadResumeBanner(getDriveResumeScopeKey(), driveResumeBanner, driveResumeText, driveUploadCtrl.active);
       driveResultsEl.replaceChildren();
       driveEmptyEl.hidden = userDriveVideos.length > 0;
       for (const item of userDriveVideos) {
@@ -10532,6 +10742,10 @@
     const roomFileInput = document.querySelector('#room-file-input');
     const roomPickBtn = document.querySelector('#room-pick-btn');
     const roomProgressCard = document.querySelector('#room-progress-card');
+    const roomResumeBanner = document.querySelector('#room-resume-banner');
+    const roomResumeText = document.querySelector('#room-resume-text');
+    const roomResumePickBtn = document.querySelector('#room-resume-pick-btn');
+    const roomResumeDiscardBtn = document.querySelector('#room-resume-discard-btn');
     const roomProgressName = document.querySelector('#room-progress-name');
     const roomProgressPct = document.querySelector('#room-progress-pct');
     const roomProgressFill = document.querySelector('#room-progress-fill');
@@ -10746,6 +10960,7 @@
       if (activeRoomTitle) activeRoomTitle.textContent = roomMeta.roomName || 'Watch Room';
       if (activeRoomCode) activeRoomCode.textContent = roomMeta.roomCode;
       setRoomStatus('');
+      renderUploadResumeBanner(getRoomResumeScopeKey(), roomResumeBanner, roomResumeText, roomUploadCtrl.active);
 
       if (sharedRoomUnsubscribe) { sharedRoomUnsubscribe(); sharedRoomUnsubscribe = null; }
       const q = fsQuery(collection(db, 'drive_rooms', roomMeta.roomCode, 'videos'), orderBy('createdAt', 'desc'), limit(100));
@@ -10947,10 +11162,12 @@
         return;
       }
 
+      const scopeKey = getRoomResumeScopeKey();
       roomUploadCtrl.active = true;
       roomUploadCtrl.paused = false;
       roomUploadCtrl.cancelled = false;
       syncUploadPauseUi(roomUploadCtrl, false);
+      if (roomResumeBanner) roomResumeBanner.hidden = true;
       if (roomPauseBtn) roomPauseBtn.disabled = true;
       const uploaderName = (joinRoomNameInput?.value || currentUser?.displayName || 'Room Member').trim().slice(0, 60);
       if (roomProgressCard) roomProgressCard.hidden = false;
@@ -10963,35 +11180,72 @@
       try {
         const localMeta = await captureLocalVideoMeta(file);
         const mimeType = file.type || (file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
+        const saved = getSavedUploadSession(scopeKey);
+        let sessionUrl = '';
+        let initialOffset = 0;
+        let uploadedFile = null;
 
-        const initResp = await fetch(`${API_BASE}/api/rooms/upload-init`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            roomCode: activeSharedRoom.roomCode,
-            driveFolderId: activeSharedRoom.driveFolderId,
-            pinHash: activeSharedRoom.pinHash || '',
-            fileName: file.name,
-            fileSize: file.size,
-            mimeType,
-            uploaderName
-          })
-        });
-        const initJson = await initResp.json().catch(() => ({}));
-        if (!initResp.ok || !initJson?.sessionUrl) {
-          throw new Error(initJson?.error || 'Could not start upload to Host Drive.');
+        if (isSameUploadFile(saved, file)) {
+          if (roomProgressDetail) roomProgressDetail.textContent = 'Checking saved room upload progress…';
+          const probed = await queryDriveUploadOffset(saved.sessionUrl, file.size, Number(saved.offset || 0), roomUploadCtrl);
+          if (roomUploadCtrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
+          if (probed.done) {
+            uploadedFile = probed.file;
+          } else if (probed.expired) {
+            clearSavedUploadSession(scopeKey);
+            showToast('Saved room upload expired — starting fresh.');
+          } else {
+            sessionUrl = saved.sessionUrl;
+            initialOffset = Math.min(file.size, Math.max(0, Number(probed.offset ?? saved.offset ?? 0)));
+            showToast(`Resuming "${file.name}" from ${formatFileSize(initialOffset)}!`);
+          }
         }
 
-        const uploadedFile = await runResumableUploadLoop({
-          sessionUrl: initJson.sessionUrl,
-          file,
-          ctrl: roomUploadCtrl,
-          pctEl: roomProgressPct,
-          fillEl: roomProgressFill,
-          detailEl: roomProgressDetail
-        });
+        if (!uploadedFile && !sessionUrl) {
+          const initResp = await fetch(`${API_BASE}/api/rooms/upload-init`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              roomCode: activeSharedRoom.roomCode,
+              driveFolderId: activeSharedRoom.driveFolderId,
+              pinHash: activeSharedRoom.pinHash || '',
+              fileName: file.name,
+              fileSize: file.size,
+              mimeType,
+              uploaderName
+            })
+          });
+          const initJson = await initResp.json().catch(() => ({}));
+          if (!initResp.ok || !initJson?.sessionUrl) {
+            throw new Error(initJson?.error || 'Could not start upload to Host Drive.');
+          }
+          sessionUrl = initJson.sessionUrl;
+          saveUploadSession(scopeKey, {
+            sessionUrl,
+            roomCode: activeSharedRoom.roomCode,
+            fileName: file.name,
+            fileSize: file.size,
+            lastModified: file.lastModified,
+            mimeType,
+            offset: 0
+          });
+        }
+
+        if (!uploadedFile) {
+          uploadedFile = await runResumableUploadLoop({
+            sessionUrl,
+            file,
+            ctrl: roomUploadCtrl,
+            pctEl: roomProgressPct,
+            fillEl: roomProgressFill,
+            detailEl: roomProgressDetail,
+            initialOffset,
+            onSaveOffset: off => updateSavedUploadOffset(scopeKey, off)
+          });
+        }
 
         if (!uploadedFile?.id) throw new Error('Room upload finished without a Drive file ID.');
+        clearSavedUploadSession(scopeKey);
 
         const metaW = uploadedFile.videoMediaMetadata?.width || localMeta.width || null;
         const metaH = uploadedFile.videoMediaMetadata?.height || localMeta.height || null;
@@ -11027,7 +11281,9 @@
         refreshRoomHostStatus();
       } catch (err) {
         if (roomProgressCard) roomProgressCard.hidden = true;
+        if (err?._sessionExpired) clearSavedUploadSession(scopeKey);
         if (err?.name === 'AbortError') {
+          clearSavedUploadSession(scopeKey);
           showToast('Room upload cancelled.');
         } else {
           setRoomStatus(err?.message || 'Room upload failed.', true);
@@ -11035,6 +11291,7 @@
         }
       } finally {
         resetUploadControl(roomUploadCtrl);
+        renderUploadResumeBanner(getRoomResumeScopeKey(), roomResumeBanner, roomResumeText, false);
         if (roomFileInput) roomFileInput.value = '';
       }
     }
@@ -11096,6 +11353,16 @@
         if (picked) uploadVideoToRoom(picked);
       });
     }
+    if (roomResumePickBtn && roomFileInput) {
+      roomResumePickBtn.addEventListener('click', () => roomFileInput.click());
+    }
+    if (roomResumeDiscardBtn) {
+      roomResumeDiscardBtn.addEventListener('click', () => {
+        clearSavedUploadSession(getRoomResumeScopeKey());
+        renderUploadResumeBanner(getRoomResumeScopeKey(), roomResumeBanner, roomResumeText, false);
+        showToast('Saved room upload discarded.');
+      });
+    }
     if (roomPauseBtn) {
       roomPauseBtn.addEventListener('click', () => {
         toggleUploadPause(roomUploadCtrl, 'Room upload');
@@ -11153,6 +11420,16 @@
       driveFileInput.addEventListener('change', () => {
         const picked = driveFileInput.files?.[0];
         if (picked) uploadVideoToDrive(picked);
+      });
+    }
+    if (driveResumePickBtn && driveFileInput) {
+      driveResumePickBtn.addEventListener('click', () => driveFileInput.click());
+    }
+    if (driveResumeDiscardBtn) {
+      driveResumeDiscardBtn.addEventListener('click', () => {
+        clearSavedUploadSession(getDriveResumeScopeKey());
+        renderUploadResumeBanner(getDriveResumeScopeKey(), driveResumeBanner, driveResumeText, false);
+        showToast('Saved Drive upload discarded.');
       });
     }
     if (drivePauseBtn) {
