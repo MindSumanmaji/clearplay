@@ -9680,7 +9680,7 @@
 
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
     const DRIVE_FOLDER_NAME = 'Clearplay Uploads';
-    const DRIVE_CHUNK_BYTES = 8 * 1024 * 1024;
+    const DRIVE_CHUNK_BYTES = 4 * 1024 * 1024;
     function createUploadControl(ui) {
       return {
         active: false,
@@ -9820,9 +9820,8 @@
 
     function isSameUploadFile(saved, file) {
       if (!saved || !file) return false;
-      return saved.fileName === file.name
-        && Number(saved.fileSize) === Number(file.size)
-        && Number(saved.lastModified) === Number(file.lastModified);
+      return String(saved.fileName || '') === String(file.name || '')
+        && Number(saved.fileSize) === Number(file.size);
     }
 
     function getDriveResumeScopeKey() {
@@ -9844,11 +9843,13 @@
         bannerEl.hidden = true;
         return;
       }
+      const savedOffset = Math.max(0, Number(saved.offset || 0));
       const pct = saved.fileSize > 0
-        ? Math.min(99.9, (Number(saved.offset || 0) / Number(saved.fileSize)) * 100)
+        ? Math.min(99.9, (savedOffset / Number(saved.fileSize)) * 100)
         : 0;
+      const savedLabel = savedOffset > 0 ? formatFileSize(savedOffset) : '0 MB';
       if (textEl) {
-        textEl.textContent = `${saved.fileName} · ${formatFileSize(saved.offset || 0)} / ${formatFileSize(saved.fileSize)} saved (${pct.toFixed(1)}%). Select the same file to continue.`;
+        textEl.textContent = `${saved.fileName} · ${savedLabel} / ${formatFileSize(saved.fileSize)} saved (${pct.toFixed(1)}%). Select the same file to continue.`;
       }
       bannerEl.hidden = false;
     }
