@@ -5765,15 +5765,21 @@
           <p id="shift-video-meta" class="dl-preview-author"></p>
         </div>
       </div>
-      <p class="room-panel-sub" style="margin:12px 0 8px;">Choose a Joined Room (0 MB phone data used):</p>
-      <div id="shift-room-list" class="shift-room-list"></div>
-      <div class="room-field-row">
-        <input id="shift-room-code" class="room-input code-input" type="text" maxlength="12" placeholder="Or enter Room Code" autocomplete="off" />
-        <input id="shift-room-pin" class="room-input" type="password" maxlength="20" placeholder="PIN (if required)" autocomplete="off" />
+      <div id="shift-room-target-wrap">
+        <p class="room-panel-sub" style="margin:12px 0 8px;">Choose a Joined Room (0 MB phone data used):</p>
+        <div id="shift-room-list" class="shift-room-list"></div>
+        <div class="room-field-row">
+          <input id="shift-room-code" class="room-input code-input" type="text" maxlength="12" placeholder="Or enter Room Code" autocomplete="off" />
+          <input id="shift-room-pin" class="room-input" type="password" maxlength="20" placeholder="PIN (if required)" autocomplete="off" />
+        </div>
+      </div>
+      <div id="shift-personal-dest" class="room-setup-box" hidden style="margin:12px 0 4px;">
+        <strong>Destination:</strong> My Personal Google Drive (<code>Clearplay Uploads</code>)<br>
+        0 MB phone data used — copied or moved directly inside Google Drive servers.
       </div>
       <label class="shift-check-row">
         <input id="shift-remove-original" type="checkbox" checked />
-        <span><strong>Move cleanly (recommended):</strong> Remove from My Personal Drive after shifting so it stays only in the Room (instant 1-sec move if same Google account).</span>
+        <span id="shift-remove-copy"><strong>Move cleanly (recommended):</strong> Remove from My Personal Drive after shifting so it stays only in the Room (instant 1-sec move if same Google account).</span>
       </label>
       <div id="shift-room-status" class="shift-status"></div>
       <button id="shift-room-submit-btn" class="primary" type="button" style="width:100%;">Shift Video to Room →</button>
@@ -10718,19 +10724,24 @@
       });
       thumbWrap.append(dlCardBtn);
 
-      if (item.source !== 'driveRoom' && !item.roomCode) {
-        const shiftBtn = document.createElement('button');
-        shiftBtn.type = 'button';
-        shiftBtn.className = 'card-shift-btn';
+      const isRoomCard = item.source === 'driveRoom' || Boolean(item.roomCode);
+      const shiftBtn = document.createElement('button');
+      shiftBtn.type = 'button';
+      shiftBtn.className = 'card-shift-btn';
+      if (isRoomCard) {
+        shiftBtn.title = 'Save / Move to My Personal Drive';
+        shiftBtn.setAttribute('aria-label', 'Save to My Personal Drive');
+        shiftBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>';
+      } else {
         shiftBtn.title = 'Shift / Send video to a Shared Room';
         shiftBtn.setAttribute('aria-label', 'Shift video to Room');
         shiftBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
-        shiftBtn.addEventListener('click', e => {
-          e.stopPropagation();
-          openShiftRoomModal(item);
-        });
-        thumbWrap.append(shiftBtn);
       }
+      shiftBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        openShiftRoomModal(item, isRoomCard ? 'toPersonal' : 'toRoom');
+      });
+      thumbWrap.append(shiftBtn);
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -11222,17 +11233,22 @@
     }
 
     const shiftRoomModal = document.querySelector('#shift-room-modal');
+    const shiftModalTitle = document.querySelector('#shift-modal-title');
     const closeShiftRoomModalBtn = document.querySelector('#close-shift-room-modal');
     const shiftThumb = document.querySelector('#shift-thumb');
     const shiftVideoTitle = document.querySelector('#shift-video-title');
     const shiftVideoMeta = document.querySelector('#shift-video-meta');
+    const shiftRoomTargetWrap = document.querySelector('#shift-room-target-wrap');
+    const shiftPersonalDest = document.querySelector('#shift-personal-dest');
     const shiftRoomList = document.querySelector('#shift-room-list');
     const shiftRoomCodeInput = document.querySelector('#shift-room-code');
     const shiftRoomPinInput = document.querySelector('#shift-room-pin');
     const shiftRemoveOriginalChk = document.querySelector('#shift-remove-original');
+    const shiftRemoveCopyEl = document.querySelector('#shift-remove-copy');
     const shiftRoomStatus = document.querySelector('#shift-room-status');
     const shiftRoomSubmitBtn = document.querySelector('#shift-room-submit-btn');
     let activeShiftTarget = null;
+    let activeShiftMode = 'toRoom';
     let selectedShiftPinHash = '';
 
     function setShiftStatus(msg = '', isError = false) {
@@ -11244,14 +11260,22 @@
     function closeShiftRoomModal() {
       if (shiftRoomModal) shiftRoomModal.hidden = true;
       activeShiftTarget = null;
+      activeShiftMode = 'toRoom';
       selectedShiftPinHash = '';
       setShiftStatus('');
     }
 
-    function openShiftRoomModal(item) {
+    function openShiftRoomModal(item, mode = 'toRoom') {
       if (!item?.driveFileId || !shiftRoomModal) return;
+      if (mode === 'toPersonal' && !currentUser) {
+        showToast('Sign in with Google first to save a Room video to My Personal Drive.');
+        triggerGoogleLogin();
+        return;
+      }
       activeShiftTarget = item;
+      activeShiftMode = mode === 'toPersonal' ? 'toPersonal' : 'toRoom';
       selectedShiftPinHash = '';
+
       if (shiftThumb) {
         if (item.thumbnail) {
           shiftThumb.src = item.thumbnail;
@@ -11270,15 +11294,28 @@
         shiftVideoMeta.textContent = [
           item.sizeBytes ? formatFileSize(item.sizeBytes) : '',
           item.width && item.height ? `${item.width}×${item.height}` : ''
-        ].filter(Boolean).join(' · ') || 'Personal Google Drive';
+        ].filter(Boolean).join(' · ') || (activeShiftMode === 'toPersonal' ? `Room ${item.roomCode || ''}` : 'Personal Google Drive');
       }
       if (shiftRoomCodeInput) shiftRoomCodeInput.value = '';
       if (shiftRoomPinInput) shiftRoomPinInput.value = '';
-      if (shiftRemoveOriginalChk) shiftRemoveOriginalChk.checked = true;
       setShiftStatus('');
 
-      const savedRooms = readRecentRooms();
-      if (shiftRoomList) {
+      const isToPersonal = activeShiftMode === 'toPersonal';
+      if (shiftModalTitle) shiftModalTitle.textContent = isToPersonal ? 'Save to My Personal Drive' : 'Shift Video to Room';
+      if (shiftRoomTargetWrap) shiftRoomTargetWrap.hidden = isToPersonal;
+      if (shiftPersonalDest) shiftPersonalDest.hidden = !isToPersonal;
+      if (shiftRemoveOriginalChk) shiftRemoveOriginalChk.checked = !isToPersonal;
+      if (shiftRemoveCopyEl) {
+        shiftRemoveCopyEl.innerHTML = isToPersonal
+          ? '<strong>Remove from Room after saving:</strong> Also delete from this Room after copying/moving to My Personal Drive (unchecked keeps it in both places).'
+          : '<strong>Move cleanly (recommended):</strong> Remove from My Personal Drive after shifting so it stays only in the Room (instant 1-sec move if same Google account).';
+      }
+      if (shiftRoomSubmitBtn) {
+        shiftRoomSubmitBtn.textContent = isToPersonal ? 'Save to My Personal Drive →' : 'Shift Video to Room →';
+      }
+
+      if (!isToPersonal && shiftRoomList) {
+        const savedRooms = readRecentRooms();
         shiftRoomList.replaceChildren();
         if (!savedRooms.length) {
           const emptyHint = document.createElement('p');
@@ -11327,21 +11364,88 @@
       });
     }
 
+    async function executeShiftVideoToPersonal(item, removeFromRoom) {
+      const roomCode = item.roomCode || activeSharedRoom?.roomCode || '';
+      const driveFolderId = item.driveFolderId || activeSharedRoom?.driveFolderId || '';
+      const pinHash = item.pinHash ?? activeSharedRoom?.pinHash ?? '';
+      if (!roomCode || !driveFolderId) {
+        throw new Error('Room details are missing. Re-open the Room and try again.');
+      }
+
+      const targetToken = await ensureDriveToken({ interactive: true });
+      setShiftStatus(`Preparing My Personal Drive folder…`);
+      const targetFolderId = await ensureClearplayDriveFolder(targetToken);
+      setShiftStatus(`Saving "${item.title || item.fileName}" to My Personal Drive…`);
+
+      const resp = await fetch(`${API_BASE}/api/rooms/export-to-drive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomCode,
+          driveFolderId,
+          pinHash,
+          fileId: item.driveFileId,
+          targetAccessToken: targetToken,
+          targetFolderId,
+          removeFromRoom
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.file?.id) {
+        throw new Error(data?.error || 'Could not save video to My Personal Drive.');
+      }
+
+      const savedFile = data.file;
+      const docPayload = {
+        id: `gd_${savedFile.id}`,
+        driveFileId: savedFile.id,
+        source: 'drive',
+        title: item.title || (savedFile.name || 'Video').replace(/\.[^.]+$/, ''),
+        fileName: savedFile.name || item.fileName || 'video.mp4',
+        author: currentUser?.displayName ? `${currentUser.displayName} · Drive` : 'My Google Drive',
+        mimeType: savedFile.mimeType || item.mimeType || 'video/mp4',
+        sizeBytes: Number(savedFile.size || item.sizeBytes || 0),
+        duration: item.duration || null,
+        width: savedFile.videoMediaMetadata?.width || item.width || null,
+        height: savedFile.videoMediaMetadata?.height || item.height || null,
+        thumbnail: item.thumbnail || '',
+        published: savedFile.createdTime || item.published || new Date().toISOString(),
+        createdAt: Date.now()
+      };
+
+      await setDoc(doc(db, 'users', currentUser.uid, 'driveVideos', savedFile.id), docPayload, { merge: true });
+      userDriveVideos = [docPayload, ...userDriveVideos.filter(x => x.driveFileId !== savedFile.id)];
+
+      if (data.mode === 'moved' || data.removedFromRoom) {
+        await deleteDoc(doc(db, 'drive_rooms', roomCode, 'videos', item.driveFileId)).catch(() => {});
+        refreshRoomHostStatus();
+      }
+
+      const verb = data.mode === 'moved' ? 'Moved' : (data.removedFromRoom ? 'Moved' : 'Saved copy of');
+      closeShiftRoomModal();
+      showToast(`${verb} "${docPayload.title}" to My Personal Drive!`);
+    }
+
     async function executeShiftVideoToRoom() {
       const item = activeShiftTarget;
       if (!item?.driveFileId || !currentUser) return;
-      const roomCode = String(shiftRoomCodeInput?.value || '').trim().toUpperCase();
-      if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) {
-        setShiftStatus('Select a Joined Room or enter a valid Room Code.', true);
-        return;
-      }
-
-      const rawPin = String(shiftRoomPinInput?.value || '').trim();
-      const removeOriginal = Boolean(shiftRemoveOriginalChk?.checked);
+      const removeChecked = Boolean(shiftRemoveOriginalChk?.checked);
       if (shiftRoomSubmitBtn) shiftRoomSubmitBtn.disabled = true;
-      setShiftStatus(`Checking Room ${roomCode}…`);
 
       try {
+        if (activeShiftMode === 'toPersonal') {
+          await executeShiftVideoToPersonal(item, removeChecked);
+          return;
+        }
+
+        const roomCode = String(shiftRoomCodeInput?.value || '').trim().toUpperCase();
+        if (!/^[A-Z0-9]{4,16}$/.test(roomCode)) {
+          throw new Error('Select a Joined Room or enter a valid Room Code.');
+        }
+
+        const rawPin = String(shiftRoomPinInput?.value || '').trim();
+        setShiftStatus(`Checking Room ${roomCode}…`);
+
         const snap = await getDoc(doc(db, 'drive_rooms', roomCode));
         if (!snap.exists()) {
           throw new Error(`Room "${roomCode}" was not found.`);
@@ -11366,7 +11470,7 @@
             pinHash: roomData.pinHash || '',
             fileId: item.driveFileId,
             sourceAccessToken: sourceToken,
-            removeOriginal,
+            removeOriginal: removeChecked,
             uploaderName
           })
         });
@@ -11410,7 +11514,7 @@
         closeShiftRoomModal();
         showToast(`${actionVerb} "${roomVideoDoc.title}" to ${targetLabel}!`);
       } catch (err) {
-        setShiftStatus(err?.message || 'Could not shift video to Room.', true);
+        setShiftStatus(err?.message || 'Could not complete Drive transfer.', true);
       } finally {
         if (shiftRoomSubmitBtn) shiftRoomSubmitBtn.disabled = false;
       }

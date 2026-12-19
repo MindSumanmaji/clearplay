@@ -2455,6 +2455,22 @@ def rooms_delete_file():
         return jsonify({"error": str(err)}), 502
 
 
+def _get_drive_user_email(token_val):
+    """Fetch authenticated Google Drive user's lowercase email address, or empty string."""
+    try:
+        r = requests.get(
+            "https://www.googleapis.com/drive/v3/about",
+            params={"fields": "user(emailAddress)"},
+            headers={"Authorization": f"Bearer {token_val}"},
+            timeout=(4, 8),
+        )
+        if r.ok:
+            return ((r.json().get("user") or {}).get("emailAddress") or "").strip().lower()
+    except Exception:
+        pass
+    return ""
+
+
 @app.post("/api/rooms/import-from-drive")
 def rooms_import_from_drive():
     """Instant move (same Google account) or server-side copy (cross-account) from Personal Drive to a Room."""
@@ -2476,22 +2492,8 @@ def rooms_import_from_drive():
         tok = _get_host_drive_access_token()
         _verify_room_folder(tok, folder_id, room_code, pin_hash)
 
-        def _get_email(token_val):
-            try:
-                r = requests.get(
-                    "https://www.googleapis.com/drive/v3/about",
-                    params={"fields": "user(emailAddress)"},
-                    headers={"Authorization": f"Bearer {token_val}"},
-                    timeout=(4, 8),
-                )
-                if r.ok:
-                    return ((r.json().get("user") or {}).get("emailAddress") or "").strip().lower()
-            except Exception:
-                pass
-            return ""
-
-        host_email = _get_email(tok)
-        source_email = _get_email(source_token)
+        host_email = _get_drive_user_email(tok)
+        source_email = _get_drive_user_email(source_token)
         same_account = bool(host_email and source_email and host_email == source_email)
 
         app_props = {"roomCode": room_code, "uploadedBy": uploader_name}
@@ -2574,7 +2576,7 @@ def rooms_import_from_drive():
                 "description": f"Shifted to Clearplay Room {room_code} by {uploader_name}",
                 "appProperties": app_props,
             },
-            timeout=(8, 30),
+            timeout=(8, 60),
         )
         if not copy_resp.ok:
             return jsonify({"error": f"Google Drive server copy failed (HTTP {copy_resp.status_code}): {copy_resp.text[:160]}"}), 502
@@ -2596,6 +2598,121 @@ def rooms_import_from_drive():
             "file": copied_file,
             "sourceFileId": file_id,
             "removedOriginal": removed_original,
+        })
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+
+@app.post("/api/rooms/export-to-drive")
+def rooms_export_to_drive():
+    """Save a copy or instant-move a Room video into the signed-in user's Personal Google Drive."""
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("roomCode") or "").strip().upper()
+    folder_id = str(data.get("driveFolderId") or "").strip()
+    pin_hash = str(data.get("pinHash") or "").strip().lower()
+    file_id = str(data.get("fileId") or "").strip()
+    target_token = str(data.get("targetAccessToken") or "").strip()
+    target_folder_id = str(data.get("targetFolderId") or "").strip()
+    remove_from_room = bool(data.get("removeFromRoom", False))
+
+    if not _DRIVE_FILE_ID.fullmatch(file_id):
+        return jsonify({"error": "Invalid Drive file ID."}), 400
+    if not target_token:
+        return jsonify({"error": "Personal Google Drive sign-in is required."}), 401
+
+    try:
+        tok = _get_host_drive_access_token()
+        _verify_room_folder(tok, folder_id, room_code, pin_hash)
+
+        file_fields = "id,name,size,mimeType,createdTime,videoMediaMetadata,parents,trashed"
+        src_resp = requests.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+            params={"fields": file_fields},
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=(5, 12),
+        )
+        if src_resp.status_code == 404:
+            return jsonify({"error": "Video file was not found in this Room."}), 404
+        if not src_resp.ok:
+            return jsonify({"error": f"Could not access Room video (HTTP {src_resp.status_code})."}), 502
+        src_meta = src_resp.json()
+        if src_meta.get("trashed") or folder_id not in (src_meta.get("parents") or []):
+            return jsonify({"error": "This video does not belong to this Room."}), 403
+
+        if not _DRIVE_FILE_ID.fullmatch(target_folder_id):
+            target_folder_id = _ensure_host_drive_folder(target_token, "Clearplay Uploads")
+
+        host_email = _get_drive_user_email(tok)
+        target_email = _get_drive_user_email(target_token)
+        same_account = bool(host_email and target_email and host_email == target_email)
+
+        if same_account and remove_from_room:
+            parents = src_meta.get("parents") or []
+            patch_params = {"addParents": target_folder_id, "fields": file_fields}
+            other_parents = [p for p in parents if p != target_folder_id]
+            if other_parents:
+                patch_params["removeParents"] = ",".join(other_parents)
+            for try_tok in (tok, target_token):
+                patch_resp = requests.patch(
+                    f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+                    params=patch_params,
+                    headers={"Authorization": f"Bearer {try_tok}", "Content-Type": "application/json"},
+                    json={"appProperties": {"roomCode": "", "uploadedBy": ""}},
+                    timeout=(6, 15),
+                )
+                if patch_resp.ok:
+                    return jsonify({
+                        "ok": True,
+                        "mode": "moved",
+                        "file": patch_resp.json(),
+                        "sourceFileId": file_id,
+                        "removedFromRoom": True,
+                    })
+
+        if not same_account and target_email:
+            perm_resp = requests.post(
+                f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}/permissions",
+                params={"sendNotificationEmail": "false"},
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                json={"role": "reader", "type": "user", "emailAddress": target_email},
+                timeout=(5, 12),
+            )
+            if not perm_resp.ok and perm_resp.status_code not in (400, 409):
+                return jsonify({"error": f"Could not share Room video with your Google Drive (HTTP {perm_resp.status_code})."}), 502
+
+        copy_resp = requests.post(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}/copy",
+            params={"fields": "id,name,size,mimeType,createdTime,videoMediaMetadata"},
+            headers={"Authorization": f"Bearer {target_token}", "Content-Type": "application/json"},
+            json={
+                "name": src_meta.get("name") or "video.mp4",
+                "parents": [target_folder_id],
+                "description": f"Saved from Clearplay Room {room_code} (Original Quality)",
+            },
+            timeout=(8, 60),
+        )
+        if not copy_resp.ok:
+            return jsonify({"error": f"Google Drive server copy failed (HTTP {copy_resp.status_code}): {copy_resp.text[:160]}"}), 502
+
+        copied_file = copy_resp.json()
+        removed_from_room = False
+        if remove_from_room and copied_file.get("id") and copied_file.get("id") != file_id:
+            del_room = requests.delete(
+                f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}",
+                headers={"Authorization": f"Bearer {tok}"},
+                timeout=(5, 12),
+            )
+            if del_room.status_code in (200, 204, 404):
+                removed_from_room = True
+
+        return jsonify({
+            "ok": True,
+            "mode": "copied",
+            "file": copied_file,
+            "sourceFileId": file_id,
+            "removedFromRoom": removed_from_room,
         })
     except PermissionError as err:
         return jsonify({"error": str(err)}), 403
