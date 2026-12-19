@@ -4514,6 +4514,35 @@
       font-variant-numeric: tabular-nums;
       flex-wrap: wrap;
     }
+    .drive-progress-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-left: auto;
+    }
+    .drive-progress-card.is-paused {
+      border-color: rgba(251, 191, 36, 0.5);
+    }
+    .drive-progress-card.is-paused .drive-progress-pct {
+      color: #fbbf24;
+    }
+    .drive-progress-card.is-paused .drive-progress-fill {
+      background: linear-gradient(90deg, #fbbf24, #f59e0b);
+    }
+    .drive-pause-btn.is-resume {
+      background: rgba(46, 242, 184, 0.16);
+      border-color: rgba(46, 242, 184, 0.48);
+      color: var(--accent);
+    }
+    .drive-pause-btn.is-resume:hover {
+      background: rgba(46, 242, 184, 0.24);
+      border-color: var(--accent);
+    }
+    .drive-pause-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
 
     .card-badge.drive {
       background: rgba(56, 189, 248, 0.92);
@@ -5139,7 +5168,10 @@
               </div>
               <div class="drive-progress-foot">
                 <span id="drive-progress-detail">Preparing upload…</span>
-                <button id="drive-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+                <div class="drive-progress-actions">
+                  <button id="drive-pause-btn" class="ghost-btn drive-pause-btn" type="button" disabled>⏸ Pause</button>
+                  <button id="drive-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+                </div>
               </div>
             </div>
 
@@ -5248,7 +5280,10 @@
               </div>
               <div class="drive-progress-foot">
                 <span id="room-progress-detail">Preparing upload…</span>
-                <button id="room-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+                <div class="drive-progress-actions">
+                  <button id="room-pause-btn" class="ghost-btn drive-pause-btn" type="button" disabled>⏸ Pause</button>
+                  <button id="room-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+                </div>
               </div>
             </div>
 
@@ -9589,9 +9624,128 @@
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
     const DRIVE_FOLDER_NAME = 'Clearplay Uploads';
     const DRIVE_CHUNK_BYTES = 8 * 1024 * 1024;
+    function createUploadControl(ui) {
+      return {
+        active: false,
+        paused: false,
+        cancelled: false,
+        xhr: null,
+        waiter: null,
+        ui
+      };
+    }
+
+    function syncUploadPauseUi(ctrl, isPaused) {
+      const { card, pauseBtn } = ctrl.ui;
+      if (card) card.classList.toggle('is-paused', Boolean(isPaused));
+      if (pauseBtn) {
+        pauseBtn.classList.toggle('is-resume', Boolean(isPaused));
+        pauseBtn.textContent = isPaused ? '▶ Resume' : '⏸ Pause';
+      }
+    }
+
+    function resetUploadControl(ctrl) {
+      ctrl.active = false;
+      ctrl.paused = false;
+      ctrl.cancelled = false;
+      ctrl.xhr = null;
+      ctrl.waiter = null;
+      syncUploadPauseUi(ctrl, false);
+      if (ctrl.ui.pauseBtn) ctrl.ui.pauseBtn.disabled = true;
+    }
+
+    function toggleUploadPause(ctrl, label) {
+      if (!ctrl.active) return;
+      if (!ctrl.paused) {
+        ctrl.paused = true;
+        syncUploadPauseUi(ctrl, true);
+        if (ctrl.xhr) ctrl.xhr.abort();
+        showToast(`${label} paused. Tap Resume anytime.`);
+      } else {
+        ctrl.paused = false;
+        syncUploadPauseUi(ctrl, false);
+        if (ctrl.waiter) {
+          const resolve = ctrl.waiter;
+          ctrl.waiter = null;
+          resolve('resume');
+        }
+        showToast(`Resuming ${label}…`);
+      }
+    }
+
+    function cancelUploadControl(ctrl) {
+      ctrl.cancelled = true;
+      ctrl.paused = false;
+      syncUploadPauseUi(ctrl, false);
+      if (ctrl.waiter) {
+        const resolve = ctrl.waiter;
+        ctrl.waiter = null;
+        resolve('cancel');
+      }
+      if (ctrl.xhr) ctrl.xhr.abort();
+    }
+
+    async function waitWhileUploadPaused(ctrl, currentOffset, fileSize) {
+      if (!ctrl.paused || ctrl.cancelled) return;
+      syncUploadPauseUi(ctrl, true);
+      if (ctrl.ui.detail) {
+        ctrl.ui.detail.textContent = `Paused at ${formatFileSize(currentOffset)} / ${formatFileSize(fileSize)} · Tap Resume to continue`;
+      }
+      const action = await new Promise(resolve => {
+        if (!ctrl.paused || ctrl.cancelled) {
+          resolve(ctrl.cancelled ? 'cancel' : 'resume');
+          return;
+        }
+        ctrl.waiter = resolve;
+      });
+      if (action === 'cancel' || ctrl.cancelled) {
+        throw new DOMException('Cancelled', 'AbortError');
+      }
+      syncUploadPauseUi(ctrl, false);
+    }
+
+    function parseDriveRangeOffset(rangeHeader) {
+      if (!rangeHeader) return null;
+      const m = String(rangeHeader).match(/bytes=\d+-(\d+)/i);
+      return m ? Number(m[1]) + 1 : null;
+    }
+
+    function queryDriveUploadOffset(sessionUrl, total, fallbackOffset, ctrl) {
+      return new Promise(resolve => {
+        const xhr = new XMLHttpRequest();
+        if (ctrl) ctrl.xhr = xhr;
+        xhr.timeout = 8000;
+        xhr.open('PUT', sessionUrl, true);
+        xhr.setRequestHeader('Content-Range', `bytes */${total}`);
+        const settle = result => {
+          if (ctrl && ctrl.xhr === xhr) ctrl.xhr = null;
+          resolve(result);
+        };
+        xhr.onload = () => {
+          if (xhr.status === 200 || xhr.status === 201) {
+            try { settle({ done: true, file: JSON.parse(xhr.responseText || '{}') }); }
+            catch (_) { settle({ done: true, file: {} }); }
+          } else if (xhr.status === 308) {
+            let committed = null;
+            try { committed = parseDriveRangeOffset(xhr.getResponseHeader('Range')); } catch (_) {}
+            settle({ done: false, offset: committed !== null ? committed : fallbackOffset });
+          } else {
+            settle({ done: false, offset: fallbackOffset });
+          }
+        };
+        xhr.onerror = () => settle({ done: false, offset: fallbackOffset });
+        xhr.ontimeout = () => settle({ done: false, offset: fallbackOffset });
+        xhr.onabort = () => settle({ done: false, offset: fallbackOffset, aborted: true });
+        xhr.send();
+      });
+    }
+
     let userDriveVideos = [];
-    let activeDriveUploadXhr = null;
-    let driveUploadCancelled = false;
+    const driveUploadCtrl = createUploadControl({
+      card: null,
+      detail: null,
+      pauseBtn: null
+    });
 
     const driveGuestGate = document.querySelector('#drive-guest-gate');
     const driveContent = document.querySelector('#drive-content');
@@ -9609,7 +9763,11 @@
     const driveProgressPct = document.querySelector('#drive-progress-pct');
     const driveProgressFill = document.querySelector('#drive-progress-fill');
     const driveProgressDetail = document.querySelector('#drive-progress-detail');
+    const drivePauseBtn = document.querySelector('#drive-pause-btn');
     const driveCancelBtn = document.querySelector('#drive-cancel-btn');
+    driveUploadCtrl.ui.card = driveProgressCard;
+    driveUploadCtrl.ui.detail = driveProgressDetail;
+    driveUploadCtrl.ui.pauseBtn = drivePauseBtn;
     const driveStatusEl = document.querySelector('#drive-status');
     const driveResultsEl = document.querySelector('#drive-results');
     const driveEmptyEl = document.querySelector('#drive-empty');
@@ -9845,10 +10003,10 @@
       });
     }
 
-    function sendDriveChunkXhr(sessionUrl, blob, start, end, total, onProgress) {
+    function sendDriveChunkXhr(sessionUrl, blob, start, end, total, onProgress, ctrl = driveUploadCtrl) {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        activeDriveUploadXhr = xhr;
+        if (ctrl) ctrl.xhr = xhr;
         xhr.open('PUT', sessionUrl, true);
         xhr.setRequestHeader('Content-Range', `bytes ${start}-${end - 1}/${total}`);
         xhr.upload.onprogress = evt => {
@@ -9857,32 +10015,113 @@
           }
         };
         xhr.onload = () => {
-          if (activeDriveUploadXhr === xhr) activeDriveUploadXhr = null;
+          if (ctrl && ctrl.xhr === xhr) ctrl.xhr = null;
           if (xhr.status === 200 || xhr.status === 201) {
             try { resolve({ done: true, file: JSON.parse(xhr.responseText || '{}') }); }
             catch (_) { resolve({ done: true, file: {} }); }
           } else if (xhr.status === 308) {
-            resolve({ done: false });
+            let committedOffset = null;
+            try { committedOffset = parseDriveRangeOffset(xhr.getResponseHeader('Range')); } catch (_) {}
+            resolve({ done: false, committedOffset });
           } else {
             reject(new Error(`Drive upload failed (HTTP ${xhr.status}).`));
           }
         };
         xhr.onerror = () => {
-          if (activeDriveUploadXhr === xhr) activeDriveUploadXhr = null;
+          if (ctrl && ctrl.xhr === xhr) ctrl.xhr = null;
           reject(new Error('Network error during upload chunk.'));
         };
         xhr.onabort = () => {
-          if (activeDriveUploadXhr === xhr) activeDriveUploadXhr = null;
-          reject(new DOMException('Cancelled', 'AbortError'));
+          if (ctrl && ctrl.xhr === xhr) ctrl.xhr = null;
+          reject(new DOMException(ctrl?.paused ? 'Paused' : 'Cancelled', 'AbortError'));
         };
         xhr.send(blob);
       });
     }
 
+    async function runResumableUploadLoop({ sessionUrl, file, ctrl, pctEl, fillEl, detailEl }) {
+      let segmentStartedAt = Date.now();
+      let segmentStartBytes = 0;
+      let offset = 0;
+      let uploadedFile = null;
+      if (ctrl.ui.pauseBtn) ctrl.ui.pauseBtn.disabled = false;
+
+      while (offset < file.size) {
+        if (ctrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
+        if (ctrl.paused) {
+          await waitWhileUploadPaused(ctrl, offset, file.size);
+          if (detailEl) detailEl.textContent = `Resuming from ${formatFileSize(offset)} / ${formatFileSize(file.size)}…`;
+          const probed = await queryDriveUploadOffset(sessionUrl, file.size, offset, ctrl);
+          if (ctrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
+          if (ctrl.paused) continue;
+          if (probed.done) {
+            uploadedFile = probed.file;
+            break;
+          }
+          if (Number.isFinite(probed.offset) && probed.offset >= 0 && probed.offset <= file.size) {
+            offset = probed.offset;
+          }
+          const resumePct = Math.min(99.9, (offset / file.size) * 100);
+          if (pctEl) pctEl.textContent = `${resumePct.toFixed(1)}%`;
+          if (fillEl) fillEl.style.width = `${resumePct.toFixed(1)}%`;
+          segmentStartedAt = Date.now();
+          segmentStartBytes = offset;
+          if (offset >= file.size) continue;
+        }
+
+        const end = Math.min(offset + DRIVE_CHUNK_BYTES, file.size);
+        const chunk = file.slice(offset, end);
+
+        let chunkResult = null;
+        let lastChunkErr = null;
+        let pausedMidChunk = false;
+        for (let retry = 0; retry < 3; retry++) {
+          if (ctrl.cancelled) throw new DOMException('Cancelled', 'AbortError');
+          if (ctrl.paused) {
+            pausedMidChunk = true;
+            break;
+          }
+          try {
+            chunkResult = await sendDriveChunkXhr(sessionUrl, chunk, offset, end, file.size, totalSent => {
+              if (ctrl.paused || ctrl.cancelled) return;
+              const pct = Math.min(99.9, (totalSent / file.size) * 100);
+              if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
+              if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+              if (detailEl) {
+                detailEl.textContent = formatUploadProgressDetail(totalSent, file.size, segmentStartedAt, segmentStartBytes);
+              }
+            }, ctrl);
+            break;
+          } catch (err) {
+            if (ctrl.cancelled) throw err;
+            if (ctrl.paused && err?.name === 'AbortError') {
+              pausedMidChunk = true;
+              break;
+            }
+            if (err?.name === 'AbortError') throw err;
+            lastChunkErr = err;
+            await new Promise(r => setTimeout(r, 1500 * (retry + 1)));
+          }
+        }
+        if (pausedMidChunk) continue;
+        if (!chunkResult) throw (lastChunkErr || new Error('Upload failed after retries.'));
+        if (chunkResult.done) {
+          uploadedFile = chunkResult.file;
+          break;
+        }
+        offset = Number.isFinite(chunkResult.committedOffset) && chunkResult.committedOffset > offset
+          ? Math.min(file.size, chunkResult.committedOffset)
+          : end;
+      }
+
+      if (ctrl.ui.pauseBtn) ctrl.ui.pauseBtn.disabled = true;
+      return uploadedFile;
+    }
+
     async function uploadVideoToDrive(file) {
       if (!file) return;
-      if (activeDriveUploadXhr) {
-        showToast('An upload is already in progress.');
+      if (driveUploadCtrl.active || roomUploadCtrl.active) {
+        showToast('An upload is already in progress or paused.');
         return;
       }
 
@@ -9894,7 +10133,11 @@
         return;
       }
 
-      driveUploadCancelled = false;
+      driveUploadCtrl.active = true;
+      driveUploadCtrl.paused = false;
+      driveUploadCtrl.cancelled = false;
+      syncUploadPauseUi(driveUploadCtrl, false);
+      if (drivePauseBtn) drivePauseBtn.disabled = true;
       if (driveProgressCard) driveProgressCard.hidden = false;
       if (driveProgressName) driveProgressName.textContent = file.name;
       if (driveProgressPct) driveProgressPct.textContent = '0%';
@@ -9932,41 +10175,14 @@
         const sessionUrl = initResp.headers.get('Location');
         if (!sessionUrl) throw new Error('Google Drive did not return a resumable upload session URL.');
 
-        const startedAt = Date.now();
-        let offset = 0;
-        let uploadedDriveFile = null;
-
-        while (offset < file.size) {
-          if (driveUploadCancelled) throw new DOMException('Cancelled', 'AbortError');
-          const end = Math.min(offset + DRIVE_CHUNK_BYTES, file.size);
-          const chunk = file.slice(offset, end);
-
-          let chunkResult = null;
-          let lastChunkErr = null;
-          for (let retry = 0; retry < 3; retry++) {
-            try {
-              chunkResult = await sendDriveChunkXhr(sessionUrl, chunk, offset, end, file.size, totalSent => {
-                const pct = Math.min(99.9, (totalSent / file.size) * 100);
-                if (driveProgressPct) driveProgressPct.textContent = `${pct.toFixed(1)}%`;
-                if (driveProgressFill) driveProgressFill.style.width = `${pct.toFixed(1)}%`;
-                if (driveProgressDetail) {
-                  driveProgressDetail.textContent = formatUploadProgressDetail(totalSent, file.size, startedAt);
-                }
-              });
-              break;
-            } catch (err) {
-              if (err?.name === 'AbortError' || driveUploadCancelled) throw err;
-              lastChunkErr = err;
-              await new Promise(r => setTimeout(r, 1500 * (retry + 1)));
-            }
-          }
-          if (!chunkResult) throw (lastChunkErr || new Error('Upload failed after retries.'));
-          if (chunkResult.done) {
-            uploadedDriveFile = chunkResult.file;
-            break;
-          }
-          offset = end;
-        }
+        const uploadedDriveFile = await runResumableUploadLoop({
+          sessionUrl,
+          file,
+          ctrl: driveUploadCtrl,
+          pctEl: driveProgressPct,
+          fillEl: driveProgressFill,
+          detailEl: driveProgressDetail
+        });
 
         if (!uploadedDriveFile?.id) throw new Error('Upload finished without a Drive file ID.');
 
@@ -10013,6 +10229,7 @@
           renderDriveStatusError(err?._driveInfo || { message: err?.message || 'Drive upload failed.' });
         }
       } finally {
+        resetUploadControl(driveUploadCtrl);
         if (driveFileInput) driveFileInput.value = '';
       }
     }
@@ -10278,8 +10495,11 @@
     let activeSharedRoom = null;
     let roomVideos = [];
     let sharedRoomUnsubscribe = null;
-    let activeRoomUploadXhr = null;
-    let roomUploadCancelled = false;
+    const roomUploadCtrl = createUploadControl({
+      card: null,
+      detail: null,
+      pauseBtn: null
+    });
     const RECENT_ROOMS_KEY = 'clearplay_recent_rooms';
 
     const driveTabPersonalBtn = document.querySelector('#drive-tab-personal');
@@ -10316,7 +10536,11 @@
     const roomProgressPct = document.querySelector('#room-progress-pct');
     const roomProgressFill = document.querySelector('#room-progress-fill');
     const roomProgressDetail = document.querySelector('#room-progress-detail');
+    const roomPauseBtn = document.querySelector('#room-pause-btn');
     const roomCancelBtn = document.querySelector('#room-cancel-btn');
+    roomUploadCtrl.ui.card = roomProgressCard;
+    roomUploadCtrl.ui.detail = roomProgressDetail;
+    roomUploadCtrl.ui.pauseBtn = roomPauseBtn;
     const roomResultsEl = document.querySelector('#room-results');
     const roomEmptyEl = document.querySelector('#room-empty');
     const roomStatusEl = document.querySelector('#room-status');
@@ -10718,12 +10942,16 @@
 
     async function uploadVideoToRoom(file) {
       if (!file || !activeSharedRoom) return;
-      if (activeRoomUploadXhr || activeDriveUploadXhr) {
-        showToast('An upload is already in progress.');
+      if (roomUploadCtrl.active || driveUploadCtrl.active) {
+        showToast('An upload is already in progress or paused.');
         return;
       }
 
-      roomUploadCancelled = false;
+      roomUploadCtrl.active = true;
+      roomUploadCtrl.paused = false;
+      roomUploadCtrl.cancelled = false;
+      syncUploadPauseUi(roomUploadCtrl, false);
+      if (roomPauseBtn) roomPauseBtn.disabled = true;
       const uploaderName = (joinRoomNameInput?.value || currentUser?.displayName || 'Room Member').trim().slice(0, 60);
       if (roomProgressCard) roomProgressCard.hidden = false;
       if (roomProgressName) roomProgressName.textContent = file.name;
@@ -10754,71 +10982,14 @@
           throw new Error(initJson?.error || 'Could not start upload to Host Drive.');
         }
 
-        const sessionUrl = initJson.sessionUrl;
-        const startedAt = Date.now();
-        let offset = 0;
-        let uploadedFile = null;
-
-        while (offset < file.size) {
-          if (roomUploadCancelled) throw new DOMException('Cancelled', 'AbortError');
-          const end = Math.min(offset + DRIVE_CHUNK_BYTES, file.size);
-          const chunk = file.slice(offset, end);
-
-          let chunkResult = null;
-          let lastChunkErr = null;
-          for (let retry = 0; retry < 3; retry++) {
-            try {
-              chunkResult = await new Promise((resolve, reject) => {
-                const xhr = new XMLHttpRequest();
-                activeRoomUploadXhr = xhr;
-                xhr.open('PUT', sessionUrl, true);
-                xhr.setRequestHeader('Content-Range', `bytes ${offset}-${end - 1}/${file.size}`);
-                xhr.upload.onprogress = evt => {
-                  if (evt.lengthComputable) {
-                    const totalSent = offset + evt.loaded;
-                    const pct = Math.min(99.9, (totalSent / file.size) * 100);
-                    if (roomProgressPct) roomProgressPct.textContent = `${pct.toFixed(1)}%`;
-                    if (roomProgressFill) roomProgressFill.style.width = `${pct.toFixed(1)}%`;
-                    if (roomProgressDetail) {
-                      roomProgressDetail.textContent = formatUploadProgressDetail(totalSent, file.size, startedAt);
-                    }
-                  }
-                };
-                xhr.onload = () => {
-                  if (activeRoomUploadXhr === xhr) activeRoomUploadXhr = null;
-                  if (xhr.status === 200 || xhr.status === 201) {
-                    try { resolve({ done: true, file: JSON.parse(xhr.responseText || '{}') }); }
-                    catch (_) { resolve({ done: true, file: {} }); }
-                  } else if (xhr.status === 308) {
-                    resolve({ done: false });
-                  } else {
-                    reject(new Error(`Upload failed (HTTP ${xhr.status}).`));
-                  }
-                };
-                xhr.onerror = () => {
-                  if (activeRoomUploadXhr === xhr) activeRoomUploadXhr = null;
-                  reject(new Error('Network error during room upload.'));
-                };
-                xhr.onabort = () => {
-                  if (activeRoomUploadXhr === xhr) activeRoomUploadXhr = null;
-                  reject(new DOMException('Cancelled', 'AbortError'));
-                };
-                xhr.send(chunk);
-              });
-              break;
-            } catch (err) {
-              if (err?.name === 'AbortError' || roomUploadCancelled) throw err;
-              lastChunkErr = err;
-              await new Promise(r => setTimeout(r, 1500 * (retry + 1)));
-            }
-          }
-          if (!chunkResult) throw (lastChunkErr || new Error('Room upload failed after retries.'));
-          if (chunkResult.done) {
-            uploadedFile = chunkResult.file;
-            break;
-          }
-          offset = end;
-        }
+        const uploadedFile = await runResumableUploadLoop({
+          sessionUrl: initJson.sessionUrl,
+          file,
+          ctrl: roomUploadCtrl,
+          pctEl: roomProgressPct,
+          fillEl: roomProgressFill,
+          detailEl: roomProgressDetail
+        });
 
         if (!uploadedFile?.id) throw new Error('Room upload finished without a Drive file ID.');
 
@@ -10863,6 +11034,7 @@
           showToast(err?.message || 'Room upload failed.');
         }
       } finally {
+        resetUploadControl(roomUploadCtrl);
         if (roomFileInput) roomFileInput.value = '';
       }
     }
@@ -10924,10 +11096,14 @@
         if (picked) uploadVideoToRoom(picked);
       });
     }
+    if (roomPauseBtn) {
+      roomPauseBtn.addEventListener('click', () => {
+        toggleUploadPause(roomUploadCtrl, 'Room upload');
+      });
+    }
     if (roomCancelBtn) {
       roomCancelBtn.addEventListener('click', () => {
-        roomUploadCancelled = true;
-        if (activeRoomUploadXhr) activeRoomUploadXhr.abort();
+        cancelUploadControl(roomUploadCtrl);
       });
     }
 
@@ -10979,10 +11155,14 @@
         if (picked) uploadVideoToDrive(picked);
       });
     }
+    if (drivePauseBtn) {
+      drivePauseBtn.addEventListener('click', () => {
+        toggleUploadPause(driveUploadCtrl, 'Drive upload');
+      });
+    }
     if (driveCancelBtn) {
       driveCancelBtn.addEventListener('click', () => {
-        driveUploadCancelled = true;
-        if (activeDriveUploadXhr) activeDriveUploadXhr.abort();
+        cancelUploadControl(driveUploadCtrl);
       });
     }
 
@@ -11877,11 +12057,12 @@
       return remS > 0 ? `${m}m ${remS}s` : `${m}m`;
     }
 
-    function formatUploadProgressDetail(sentBytes, totalBytes, startedAtMs) {
+    function formatUploadProgressDetail(sentBytes, totalBytes, startedAtMs, baseBytes = 0) {
       const sent = Math.max(0, Number(sentBytes || 0));
       const total = Math.max(0, Number(totalBytes || 0));
+      const base = Math.max(0, Math.min(sent, Number(baseBytes || 0)));
       const elapsedSec = (Date.now() - startedAtMs) / 1000;
-      const bytesPerSec = elapsedSec >= 0.5 ? (sent / elapsedSec) : 0;
+      const bytesPerSec = elapsedSec >= 0.5 ? ((sent - base) / elapsedSec) : 0;
       const speedMbps = bytesPerSec / (1024 * 1024);
       const remainingBytes = Math.max(0, total - sent);
       let etaText = 'Calculating time left…';
