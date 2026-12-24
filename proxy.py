@@ -3102,11 +3102,119 @@ def _build_ffmpeg_headers_arg(headers_dict):
     return ("\r\n".join(lines) + "\r\n") if lines else ""
 
 
+def _is_direct_media_response(resp, url):
+    """Classify an HTTP response as direct downloadable media, HLS playlist, or HTML page."""
+    ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    cd = (resp.headers.get("Content-Disposition") or "").lower()
+    path_lower = urlparse(url).path.lower()
+
+    is_hls = ctype in (
+        "application/vnd.apple.mpegurl",
+        "application/x-mpegurl",
+        "audio/mpegurl",
+    ) or path_lower.endswith(".m3u8")
+    is_html = ("html" in ctype) or ctype == "application/xhtml+xml"
+    is_text = is_html or ctype.startswith("text/") or "json" in ctype or "xml" in ctype or "javascript" in ctype
+    has_media_ext = bool(re.search(r"\.(mp4|mkv|webm|mov|m4v|avi|ts|m4a|mp3)$", path_lower))
+    has_attachment_media = ("attachment" in cd) and not is_text and not re.search(
+        r"filename=[\"']?[^\"';]+\.(?:html?|txt|json|xml|zip|rar|7z|apk|exe)\b", cd
+    )
+    download_ctypes = (
+        "application/octet-stream",
+        "binary/octet-stream",
+        "application/force-download",
+        "application/x-download",
+        "application/download",
+        "application/unknown",
+        "application/x-unknown",
+    )
+    is_direct = (
+        not is_hls
+        and not is_text
+        and (
+            ctype.startswith(("video/", "audio/"))
+            or ctype in download_ctypes
+            or has_media_ext
+            or has_attachment_media
+        )
+    )
+    return is_direct, is_hls, is_html
+
+
+def _read_html_snippet(resp, max_bytes=524288):
+    """Safely read up to max_bytes of an HTML response and close the stream."""
+    chunks = []
+    total = 0
+    try:
+        for piece in resp.iter_content(chunk_size=32768):
+            if not piece:
+                continue
+            chunks.append(piece)
+            total += len(piece)
+            if total >= max_bytes:
+                break
+        return b"".join(chunks)[:max_bytes].decode("utf-8", "ignore")
+    except Exception:
+        return ""
+    finally:
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
+def _is_cloudflare_challenge(status_code, headers, snippet=""):
+    if str((headers or {}).get("cf-mitigated") or "").lower() == "challenge":
+        return True
+    if status_code in (403, 429, 503):
+        low = (snippet or "").lower()
+        if "just a moment..." in low or "/cdn-cgi/challenge-platform/" in low or "_cf_chl_opt" in low:
+            return True
+    return False
+
+
+def _extract_media_candidates_from_html(html_text, base_url, limit=8):
+    """Extract likely video/stream/redirect URLs from an HTML page."""
+    if not html_text:
+        return []
+    raw_hits = []
+    patterns = [
+        r'<meta[^>]+property=["\'](?:og:video(?::url|:secure_url)?|twitter:player:stream)["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\'](?:og:video(?::url|:secure_url)?|twitter:player:stream)["\']',
+        r'<(?:video|source)\b[^>]+src=["\']([^"\']+)["\']',
+        r'<meta[^>]+http-equiv=["\']refresh["\'][^>]+content=["\'][^"\']*url=([^"\'\s;>]+)',
+        r'["\'](https?:\\?/\\?/[^"\'\s<>]+?\.(?:mp4|mkv|webm|mov|m4v|m3u8)(?:\?[^"\'\s<>]*)?)["\']',
+        r'<a\b[^>]+download[^>]+href=["\']([^"\']+)["\']',
+        r'<a\b[^>]+href=["\']([^"\']+\.(?:mp4|mkv|webm|mov|m4v|m3u8)(?:\?[^"\']*)?)["\']',
+    ]
+    for pat in patterns:
+        for m in re.finditer(pat, html_text, re.I):
+            val = html.unescape(m.group(1) or "").replace("\\/", "/").strip()
+            if val:
+                raw_hits.append(val)
+
+    candidates = []
+    seen = set()
+    for raw in raw_hits:
+        if raw.startswith(("data:", "blob:", "javascript:", "#")):
+            continue
+        abs_url = urljoin(base_url, raw)
+        if abs_url in seen:
+            continue
+        if _is_safe_public_url(abs_url):
+            seen.add(abs_url)
+            candidates.append(abs_url)
+        if len(candidates) >= limit:
+            break
+    return candidates
+
+
 def _run_remote_upload_job(job_id, params):
     cancel_event = params["cancel_event"]
     source_url = params["url"]
     custom_title = params["title"]
     referer = params["referer"]
+    cookie_hdr = params.get("cookie") or ""
     drive_token = params["drive_token"]
     folder_id = params["folder_id"]
     mode = params["mode"]
@@ -3117,9 +3225,12 @@ def _run_remote_upload_job(job_id, params):
         "User-Agent": YT_WEB_HEADERS["User-Agent"],
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "identity",
     }
     if referer:
         req_headers["Referer"] = referer
+    if cookie_hdr:
+        req_headers["Cookie"] = cookie_hdr
 
     description = (
         f"Remote URL upload to Clearplay Room {room_code} by {uploader_name}"
@@ -3146,23 +3257,24 @@ def _run_remote_upload_job(job_id, params):
         final_url = source_url
         is_hls = False
         direct_ok = False
+        html_snippet = ""
+        http_err_code = None
+        cf_blocked = False
         try:
-            resp, final_url = _open_safe_stream(source_url, req_headers, timeout=(10, 25))
+            resp, final_url = _open_safe_stream(source_url, req_headers, timeout=(12, 30))
             if resp.ok:
-                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                path_lower = urlparse(final_url).path.lower()
-                is_hls = ctype in ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl") or path_lower.endswith(".m3u8")
-                is_text = ctype.startswith("text/") or "html" in ctype or "json" in ctype or "xml" in ctype
-                has_media_ext = bool(re.search(r"\.(mp4|mkv|webm|mov|m4v|avi|ts|m4a|mp3)$", path_lower))
-                if not is_hls and not is_text and (ctype.startswith(("video/", "audio/")) or ctype in ("application/octet-stream", "binary/octet-stream") or has_media_ext):
-                    direct_ok = True
-            elif resp.status_code in (401, 403, 404, 410):
-                # Keep status code hint if yt-dlp also fails
-                http_err_code = resp.status_code
-                resp.close()
-                resp = None
+                direct_ok, is_hls, is_html = _is_direct_media_response(resp, final_url)
+                if not direct_ok and not is_hls and is_html:
+                    html_snippet = _read_html_snippet(resp)
+                    resp = None
             else:
-                resp.close()
+                http_err_code = resp.status_code
+                snippet = _read_html_snippet(resp, max_bytes=65536) if "html" in (resp.headers.get("Content-Type") or "").lower() else ""
+                cf_blocked = _is_cloudflare_challenge(http_err_code, resp.headers, snippet)
+                try:
+                    resp.close()
+                except Exception:
+                    pass
                 resp = None
         except ValueError:
             raise
@@ -3173,9 +3285,6 @@ def _run_remote_upload_job(job_id, params):
                 except Exception:
                     pass
                 resp = None
-            http_err_code = None
-        else:
-            http_err_code = None
 
         if cancel_event.is_set():
             raise InterruptedError("Upload cancelled.")
@@ -3225,11 +3334,12 @@ def _run_remote_upload_job(job_id, params):
             }
             info = None
             ydl_err = None
-            try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(source_url, download=False)
-            except Exception as err:
-                ydl_err = err
+            if not is_hls and not cf_blocked:
+                try:
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                        info = ydl.extract_info(source_url, download=False)
+                except Exception as err:
+                    ydl_err = err
 
             if not info and is_hls:
                 info = {
@@ -3240,27 +3350,103 @@ def _run_remote_upload_job(job_id, params):
                     "http_headers": req_headers,
                 }
 
+            # Fallback: inspect HTML page for <video>/<source>/og:video/direct media links
+            if not info and html_snippet:
+                candidates = _extract_media_candidates_from_html(html_snippet, final_url)
+                cand_headers = {**req_headers, "Referer": referer or final_url}
+                for cand_url in candidates:
+                    if cancel_event.is_set():
+                        raise InterruptedError("Upload cancelled.")
+                    c_resp = None
+                    try:
+                        c_resp, c_final = _open_safe_stream(cand_url, cand_headers, timeout=(10, 25))
+                        if c_resp.ok:
+                            c_direct, c_hls, _ = _is_direct_media_response(c_resp, c_final)
+                            if c_direct:
+                                title, file_name, mime_type = _infer_remote_media_names(custom_title, c_resp, c_final)
+                                known_total = _safe_int(c_resp.headers.get("Content-Length")) if not c_resp.headers.get("Content-Encoding") else None
+                                _update_remote_job(
+                                    job_id,
+                                    phase="initializing",
+                                    title=title,
+                                    fileName=file_name,
+                                    totalBytes=known_total,
+                                    message=f"Found video stream — starting transfer for {file_name}…",
+                                )
+                                session_url = _init_drive_resumable_session(
+                                    drive_token, folder_id, file_name, mime_type,
+                                    description=description, app_props=app_props,
+                                )
+                                drive_token = ""
+                                _update_remote_job(job_id, phase="uploading", message="Transferring directly to Google Drive…")
+                                resp = c_resp
+                                uploaded_file = _stream_chunks_to_drive(
+                                    job_id,
+                                    c_resp.iter_content(chunk_size=524288),
+                                    session_url,
+                                    known_total,
+                                    cancel_event,
+                                )
+                                meta = {"title": title, "duration": None, "width": None, "height": None, "thumbnail": ""}
+                                info = {"_already_uploaded": True}
+                                break
+                            if c_hls:
+                                c_resp.close()
+                                info = {
+                                    "title": custom_title or "Remote Stream",
+                                    "url": c_final,
+                                    "protocol": "m3u8_native",
+                                    "ext": "mp4",
+                                    "http_headers": cand_headers,
+                                }
+                                break
+                        c_resp.close()
+                    except Exception:
+                        if c_resp is not None:
+                            try:
+                                c_resp.close()
+                            except Exception:
+                                pass
+
             if not info:
+                if cf_blocked:
+                    raise RuntimeError(
+                        "This site uses Cloudflare anti-bot protection, which blocks cloud servers. "
+                        "Tap Download once in Chrome, cancel it, then copy the direct download link from Chrome Downloads."
+                    )
                 if http_err_code == 403:
-                    raise RuntimeError("Target website blocked server access (HTTP 403). Try adding a Referer header or pasting a direct video CDN link.")
+                    raise RuntimeError(
+                        "Target website blocked server access (HTTP 403). Open Options ▾ to add the page Referer URL (or Cookie), or paste the direct CDN link from Chrome Downloads."
+                    )
+                if http_err_code in (401, 404, 410):
+                    raise RuntimeError(f"Target link is inaccessible or expired (HTTP {http_err_code}).")
+                if html_snippet:
+                    raise RuntimeError(
+                        "No direct video file was found on that webpage (it may use a countdown or JS download button). "
+                        "Tap Download once in Chrome, cancel it, and paste the direct file URL from Chrome Downloads."
+                    )
                 detail = str(ydl_err or "No playable video stream found on this URL.")
                 raise RuntimeError(f"Could not extract video: {detail[:180]}")
 
-            ffmpeg_exe = _get_ffmpeg_exe()
-            plan = _pick_ytdlp_stream_plan(info, ffmpeg_exe)
-            if not plan:
-                raise RuntimeError("No compatible downloadable video stream found on this URL.")
+            if info.get("_already_uploaded"):
+                plan = None
+            else:
+                ffmpeg_exe = _get_ffmpeg_exe()
+                plan = _pick_ytdlp_stream_plan(info, ffmpeg_exe)
+                if not plan:
+                    raise RuntimeError("No compatible downloadable video stream found on this URL.")
 
-            raw_title = (custom_title or info.get("title") or f"Remote Video {int(time.time())}").strip()
-            meta = {
-                "title": raw_title[:200],
-                "duration": _safe_int(info.get("duration")),
-                "width": _safe_int(info.get("width")),
-                "height": _safe_int(info.get("height")),
-                "thumbnail": str(info.get("thumbnail") or "")[:150000],
-            }
+            if plan:
+                raw_title = (custom_title or info.get("title") or f"Remote Video {int(time.time())}").strip()
+                meta = {
+                    "title": raw_title[:200],
+                    "duration": _safe_int(info.get("duration")),
+                    "width": _safe_int(info.get("width")),
+                    "height": _safe_int(info.get("height")),
+                    "thumbnail": str(info.get("thumbnail") or "")[:150000],
+                }
 
-            if plan["kind"] == "direct":
+            if plan and plan["kind"] == "direct":
                 stream = plan["stream"]
                 s_headers = {**req_headers, **(stream.get("headers") or {})}
                 resp, stream_final_url = _open_safe_stream(stream["url"], s_headers, timeout=(10, 30))
@@ -3297,7 +3483,7 @@ def _run_remote_upload_job(job_id, params):
                     known_total,
                     cancel_event,
                 )
-            else:
+            elif plan:
                 container = plan["container"]
                 ext = "mkv" if container == "mkv" else "mp4"
                 mime_type = _EXT_TO_MIME[ext]
@@ -3432,6 +3618,7 @@ def remote_upload_start():
     raw_url = str(data.get("url") or "").strip()
     custom_title = str(data.get("title") or "").strip()[:180]
     referer = str(data.get("referer") or "").replace("\r", "").replace("\n", "").strip()[:500]
+    cookie_hdr = str(data.get("cookie") or "").replace("\r", "").replace("\n", "").strip()[:2000]
 
     if mode not in ("personal", "room"):
         return jsonify({"error": "Invalid upload mode."}), 400
@@ -3500,6 +3687,7 @@ def remote_upload_start():
             "url": raw_url,
             "title": custom_title,
             "referer": referer,
+            "cookie": cookie_hdr,
             "drive_token": drive_token,
             "folder_id": folder_id,
             "mode": mode,

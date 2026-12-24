@@ -5103,6 +5103,17 @@
       padding: 5px 10px;
       font-size: 12px;
     }
+    .remote-url-error {
+      margin: 0;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: rgba(255, 107, 129, 0.12);
+      border: 1px solid rgba(255, 107, 129, 0.34);
+      color: #ff99a8;
+      font-size: 12.5px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
     @media (max-width: 600px) {
       .remote-url-card { padding: 14px; }
       .remote-url-row .primary { width: 100%; }
@@ -5738,7 +5749,9 @@
               <div id="drive-remote-adv" class="remote-url-adv" hidden>
                 <input id="drive-remote-title" class="room-input" type="text" maxlength="160" placeholder="Custom video title (optional)" autocomplete="off" />
                 <input id="drive-remote-referer" class="room-input" type="url" maxlength="450" placeholder="Referer URL if site blocks direct access (optional)" autocomplete="off" />
+                <input id="drive-remote-cookie" class="room-input" type="text" maxlength="1800" placeholder="Cookie header if site needs session (optional)" autocomplete="off" />
               </div>
+              <p id="drive-remote-error" class="remote-url-error" hidden></p>
             </div>
 
             <div id="drive-remote-progress" class="drive-progress-card" hidden>
@@ -5896,7 +5909,9 @@
               <div id="room-remote-adv" class="remote-url-adv" hidden>
                 <input id="room-remote-title" class="room-input" type="text" maxlength="160" placeholder="Custom video title (optional)" autocomplete="off" />
                 <input id="room-remote-referer" class="room-input" type="url" maxlength="450" placeholder="Referer URL if site blocks direct access (optional)" autocomplete="off" />
+                <input id="room-remote-cookie" class="room-input" type="text" maxlength="1800" placeholder="Cookie header if site needs session (optional)" autocomplete="off" />
               </div>
+              <p id="room-remote-error" class="remote-url-error" hidden></p>
             </div>
 
             <div id="room-remote-progress" class="drive-progress-card" hidden>
@@ -12424,6 +12439,8 @@
     const driveRemoteUrlInput = document.querySelector('#drive-remote-url');
     const driveRemoteTitleInput = document.querySelector('#drive-remote-title');
     const driveRemoteRefererInput = document.querySelector('#drive-remote-referer');
+    const driveRemoteCookieInput = document.querySelector('#drive-remote-cookie');
+    const driveRemoteErrorEl = document.querySelector('#drive-remote-error');
     const driveRemoteAdvToggle = document.querySelector('#drive-remote-adv-toggle');
     const driveRemoteAdv = document.querySelector('#drive-remote-adv');
     const driveRemoteBtn = document.querySelector('#drive-remote-btn');
@@ -12437,6 +12454,8 @@
     const roomRemoteUrlInput = document.querySelector('#room-remote-url');
     const roomRemoteTitleInput = document.querySelector('#room-remote-title');
     const roomRemoteRefererInput = document.querySelector('#room-remote-referer');
+    const roomRemoteCookieInput = document.querySelector('#room-remote-cookie');
+    const roomRemoteErrorEl = document.querySelector('#room-remote-error');
     const roomRemoteAdvToggle = document.querySelector('#room-remote-adv-toggle');
     const roomRemoteAdv = document.querySelector('#room-remote-adv');
     const roomRemoteBtn = document.querySelector('#room-remote-btn');
@@ -12455,6 +12474,8 @@
             urlInput: roomRemoteUrlInput,
             titleInput: roomRemoteTitleInput,
             refererInput: roomRemoteRefererInput,
+            cookieInput: roomRemoteCookieInput,
+            errorEl: roomRemoteErrorEl,
             submitBtn: roomRemoteBtn,
             progressCard: roomRemoteProgress,
             progressName: roomRemoteProgressName,
@@ -12467,6 +12488,8 @@
             urlInput: driveRemoteUrlInput,
             titleInput: driveRemoteTitleInput,
             refererInput: driveRemoteRefererInput,
+            cookieInput: driveRemoteCookieInput,
+            errorEl: driveRemoteErrorEl,
             submitBtn: driveRemoteBtn,
             progressCard: driveRemoteProgress,
             progressName: driveRemoteProgressName,
@@ -12475,6 +12498,18 @@
             progressDetail: driveRemoteProgressDetail,
             cancelBtn: driveRemoteCancelBtn
           };
+    }
+
+    function setRemoteError(mode, msg = '') {
+      const ui = getRemoteUi(mode);
+      if (ui.errorEl) {
+        ui.errorEl.textContent = msg;
+        ui.errorEl.hidden = !msg;
+      }
+      if (msg) {
+        if (mode === 'room') setRoomStatus(msg, true);
+        else renderDriveStatusError({ message: msg });
+      }
     }
 
     function wireRemoteAdvToggle(btn, box) {
@@ -12566,6 +12601,39 @@
       }
     }
 
+    async function postRemoteStartWithRetry(body, ui) {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/remote-upload/start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          const payload = await resp.json().catch(() => ({}));
+          if (resp.ok && payload?.jobId) return payload;
+          const transient = resp.status === 429 || resp.status >= 500;
+          lastErr = new Error(
+            payload?.error
+            || (resp.status === 429 ? 'Cloud server is waking up or rate-limited — retrying…' : `Server error (HTTP ${resp.status}).`)
+          );
+          if (!transient) throw lastErr;
+        } catch (err) {
+          if (err?.message && !/waking|failed to fetch|network|load failed|timed out/i.test(err.message) && attempt === 0 && !err.name?.includes('TypeError')) {
+            throw err;
+          }
+          lastErr = err?.name === 'TypeError'
+            ? new Error('Cloud server is waking up — please wait a few seconds…')
+            : err;
+        }
+        if (attempt < 2) {
+          if (ui.progressDetail) ui.progressDetail.textContent = 'Waking up cloud server (retry ' + (attempt + 1) + ')…';
+          await new Promise(r => setTimeout(r, 2500 * (attempt + 1)));
+        }
+      }
+      throw (lastErr || new Error('Could not reach cloud transfer server.'));
+    }
+
     async function startRemoteUrlTransfer(mode = 'personal') {
       if (activeRemoteJobs[mode]) {
         showToast('A cloud transfer is already running here.');
@@ -12575,9 +12643,13 @@
       const rawUrl = String(ui.urlInput?.value || '').trim();
       const customTitle = String(ui.titleInput?.value || '').trim();
       const referer = String(ui.refererInput?.value || '').trim();
+      const cookieVal = String(ui.cookieInput?.value || '').trim();
+      setRemoteError(mode, '');
 
       if (!/^https?:\/\/\S+/i.test(rawUrl)) {
-        showToast('Paste a valid http:// or https:// video link first.');
+        const msg = 'Paste a valid http:// or https:// video link first.';
+        setRemoteError(mode, msg);
+        showToast(msg);
         ui.urlInput?.focus();
         return;
       }
@@ -12587,7 +12659,8 @@
         mode,
         url: rawUrl,
         title: customTitle,
-        referer
+        referer,
+        cookie: cookieVal
       };
 
       if (mode === 'room') {
@@ -12608,7 +12681,9 @@
         try {
           token = await ensureDriveToken({ interactive: true });
         } catch (err) {
-          showToast(err?.message || 'Google Drive sign-in is required.');
+          const msg = err?.message || 'Google Drive sign-in is required.';
+          setRemoteError(mode, msg);
+          showToast(msg);
           return;
         }
         try {
@@ -12619,7 +12694,8 @@
           body.accessToken = token;
           body.driveFolderId = await ensureClearplayDriveFolder(token);
         } catch (err) {
-          renderDriveStatusError(err?._driveInfo || { message: err?.message || 'Could not access Google Drive.' });
+          const msg = err?._driveInfo?.message || err?.message || 'Could not access Google Drive.';
+          setRemoteError(mode, msg);
           return;
         }
       }
@@ -12633,17 +12709,8 @@
       if (ui.cancelBtn) ui.cancelBtn.disabled = false;
 
       try {
-        const startResp = await fetch(`${API_BASE}/api/remote-upload/start`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        const startJson = await startResp.json().catch(() => ({}));
-        if (!startResp.ok || !startJson?.jobId) {
-          throw new Error(startJson?.error || 'Could not start remote cloud transfer.');
-        }
-
-        const jobState = { jobId: startJson.jobId, cancelled: false, timer: null };
+        const startJson = await postRemoteStartWithRetry(body, ui);
+        const jobState = { jobId: startJson.jobId, cancelled: false, timer: null, transientFails: 0 };
         activeRemoteJobs[mode] = jobState;
 
         const pollJob = async () => {
@@ -12652,9 +12719,17 @@
             const stResp = await fetch(`${API_BASE}/api/remote-upload/status/${encodeURIComponent(jobState.jobId)}`);
             const job = await stResp.json().catch(() => ({}));
             if (!stResp.ok) {
-              throw new Error(job?.error || 'Lost contact with cloud transfer.');
+              const transient = stResp.status === 429 || stResp.status >= 500;
+              if (transient && jobState.transientFails < 5) {
+                jobState.transientFails += 1;
+                if (ui.progressDetail) ui.progressDetail.textContent = 'Reconnecting to cloud transfer…';
+                jobState.timer = setTimeout(pollJob, 2400);
+                return;
+              }
+              throw new Error(job?.error || `Lost contact with cloud transfer (HTTP ${stResp.status}).`);
             }
             if (activeRemoteJobs[mode] !== jobState) return;
+            jobState.transientFails = 0;
 
             if (ui.progressName && (job.fileName || job.title)) {
               ui.progressName.textContent = job.fileName || job.title;
@@ -12697,26 +12772,31 @@
               throw new Error(job.error || job.message || 'Remote download failed.');
             }
 
-            jobState.timer = setTimeout(pollJob, 1200);
+            jobState.timer = setTimeout(pollJob, 1400);
           } catch (err) {
+            const isNetErr = err?.name === 'TypeError' || /failed to fetch|network/i.test(err?.message || '');
+            if (isNetErr && jobState.transientFails < 5) {
+              jobState.transientFails += 1;
+              if (ui.progressDetail) ui.progressDetail.textContent = 'Network hiccup — reconnecting…';
+              jobState.timer = setTimeout(pollJob, 2400);
+              return;
+            }
             activeRemoteJobs[mode] = null;
             if (ui.submitBtn) ui.submitBtn.disabled = false;
             if (ui.progressCard) ui.progressCard.hidden = true;
             const msg = err?.message || 'Remote download failed.';
-            if (mode === 'room') setRoomStatus(msg, true);
-            else renderDriveStatusError({ message: msg });
+            setRemoteError(mode, msg);
             showToast(msg);
           }
         };
 
-        jobState.timer = setTimeout(pollJob, 700);
+        jobState.timer = setTimeout(pollJob, 800);
       } catch (err) {
         activeRemoteJobs[mode] = null;
         if (ui.submitBtn) ui.submitBtn.disabled = false;
         if (ui.progressCard) ui.progressCard.hidden = true;
         const msg = err?.message || 'Could not start remote cloud transfer.';
-        if (mode === 'room') setRoomStatus(msg, true);
-        else renderDriveStatusError({ message: msg });
+        setRemoteError(mode, msg);
         showToast(msg);
       }
     }
