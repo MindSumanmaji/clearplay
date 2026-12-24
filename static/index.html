@@ -5040,6 +5040,74 @@
     }
     .shift-status.error { color: #ff7b8a; }
 
+    .remote-url-card {
+      margin: -4px 0 18px;
+      padding: 16px 18px;
+      border-radius: 18px;
+      background: rgba(16, 21, 34, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .remote-url-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .remote-url-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .remote-url-title {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .remote-url-badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      color: var(--accent-2);
+    }
+    .remote-url-sub {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+    .remote-url-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: stretch;
+    }
+    .remote-url-row .room-input {
+      flex: 1 1 240px;
+    }
+    .remote-url-adv {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+    .remote-url-adv-btn {
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+    @media (max-width: 600px) {
+      .remote-url-card { padding: 14px; }
+      .remote-url-row .primary { width: 100%; }
+    }
+
     .mobile-nav-grid { grid-template-columns: repeat(5, 1fr); }
 
     /* Shared Watch Rooms UI */
@@ -5654,6 +5722,41 @@
               </div>
             </div>
 
+            <div id="drive-remote-card" class="remote-url-card">
+              <div class="remote-url-head">
+                <div class="remote-url-title-wrap">
+                  <h3 class="remote-url-title">☁️ Download from Web Link</h3>
+                  <span class="remote-url-badge">0 MB device data</span>
+                </div>
+                <button id="drive-remote-adv-toggle" class="ghost-btn remote-url-adv-btn" type="button">Options ▾</button>
+              </div>
+              <p class="remote-url-sub">Paste any direct video link (<code>.mp4</code>, <code>.mkv</code>, <code>.m3u8</code>) or video webpage URL — Clearplay transfers it directly to your Google Drive.</p>
+              <div class="remote-url-row">
+                <input id="drive-remote-url" class="room-input" type="url" placeholder="https://example.com/video.mp4 or webpage link…" autocomplete="off" />
+                <button id="drive-remote-btn" class="primary" type="button">Download to Drive</button>
+              </div>
+              <div id="drive-remote-adv" class="remote-url-adv" hidden>
+                <input id="drive-remote-title" class="room-input" type="text" maxlength="160" placeholder="Custom video title (optional)" autocomplete="off" />
+                <input id="drive-remote-referer" class="room-input" type="url" maxlength="450" placeholder="Referer URL if site blocks direct access (optional)" autocomplete="off" />
+              </div>
+            </div>
+
+            <div id="drive-remote-progress" class="drive-progress-card" hidden>
+              <div class="drive-progress-head">
+                <p id="drive-remote-progress-name" class="drive-progress-name">Cloud Transfer…</p>
+                <span id="drive-remote-progress-pct" class="drive-progress-pct">0%</span>
+              </div>
+              <div class="drive-progress-bar">
+                <div id="drive-remote-progress-fill" class="drive-progress-fill"></div>
+              </div>
+              <div class="drive-progress-foot">
+                <span id="drive-remote-progress-detail">Inspecting link…</span>
+                <div class="drive-progress-actions">
+                  <button id="drive-remote-cancel-btn" class="ghost-btn danger" type="button">Cancel Transfer</button>
+                </div>
+              </div>
+            </div>
+
             <div id="drive-status" class="status"></div>
             <div id="drive-results" class="results"></div>
             <div id="drive-empty" class="empty-state" hidden>
@@ -5773,6 +5876,41 @@
                 <div class="drive-progress-actions">
                   <button id="room-pause-btn" class="ghost-btn drive-pause-btn" type="button" disabled>⏸ Pause</button>
                   <button id="room-cancel-btn" class="ghost-btn danger" type="button">Cancel Upload</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="room-remote-card" class="remote-url-card">
+              <div class="remote-url-head">
+                <div class="remote-url-title-wrap">
+                  <h3 class="remote-url-title">☁️ Download from Web Link into Room</h3>
+                  <span class="remote-url-badge">0 MB device data</span>
+                </div>
+                <button id="room-remote-adv-toggle" class="ghost-btn remote-url-adv-btn" type="button">Options ▾</button>
+              </div>
+              <p class="remote-url-sub">Paste any direct video link (<code>.mp4</code>, <code>.mkv</code>, <code>.m3u8</code>) or video webpage URL — Clearplay downloads it straight into this Room for everyone to watch.</p>
+              <div class="remote-url-row">
+                <input id="room-remote-url" class="room-input" type="url" placeholder="https://example.com/video.mp4 or webpage link…" autocomplete="off" />
+                <button id="room-remote-btn" class="primary" type="button">Download to Room</button>
+              </div>
+              <div id="room-remote-adv" class="remote-url-adv" hidden>
+                <input id="room-remote-title" class="room-input" type="text" maxlength="160" placeholder="Custom video title (optional)" autocomplete="off" />
+                <input id="room-remote-referer" class="room-input" type="url" maxlength="450" placeholder="Referer URL if site blocks direct access (optional)" autocomplete="off" />
+              </div>
+            </div>
+
+            <div id="room-remote-progress" class="drive-progress-card" hidden>
+              <div class="drive-progress-head">
+                <p id="room-remote-progress-name" class="drive-progress-name">Cloud Transfer…</p>
+                <span id="room-remote-progress-pct" class="drive-progress-pct">0%</span>
+              </div>
+              <div class="drive-progress-bar">
+                <div id="room-remote-progress-fill" class="drive-progress-fill"></div>
+              </div>
+              <div class="drive-progress-foot">
+                <span id="room-remote-progress-detail">Inspecting link…</span>
+                <div class="drive-progress-actions">
+                  <button id="room-remote-cancel-btn" class="ghost-btn danger" type="button">Cancel Transfer</button>
                 </div>
               </div>
             </div>
@@ -6601,7 +6739,8 @@
     const db = getFirestore(app);
     const googleProvider = new GoogleAuthProvider();
 
-    const API_BASE = window.CLEARPLAY_API_BASE || 'https://clearplay.onrender.com';
+    const IS_LOCAL_HOST = ['localhost', '127.0.0.1'].includes(location.hostname);
+    const API_BASE = window.CLEARPLAY_API_BASE || (IS_LOCAL_HOST ? location.origin : 'https://clearplay.onrender.com');
 
     // Silently wake up the backend on initial page load to reduce search cold-start drops
     fetch(`${API_BASE}/health`, { method: 'GET' }).catch(() => {});
@@ -12280,6 +12419,339 @@
       });
     }
 
+    // ==================== REMOTE URL UPLOAD (CLOUD-TO-DRIVE) ====================
+
+    const driveRemoteUrlInput = document.querySelector('#drive-remote-url');
+    const driveRemoteTitleInput = document.querySelector('#drive-remote-title');
+    const driveRemoteRefererInput = document.querySelector('#drive-remote-referer');
+    const driveRemoteAdvToggle = document.querySelector('#drive-remote-adv-toggle');
+    const driveRemoteAdv = document.querySelector('#drive-remote-adv');
+    const driveRemoteBtn = document.querySelector('#drive-remote-btn');
+    const driveRemoteProgress = document.querySelector('#drive-remote-progress');
+    const driveRemoteProgressName = document.querySelector('#drive-remote-progress-name');
+    const driveRemoteProgressPct = document.querySelector('#drive-remote-progress-pct');
+    const driveRemoteProgressFill = document.querySelector('#drive-remote-progress-fill');
+    const driveRemoteProgressDetail = document.querySelector('#drive-remote-progress-detail');
+    const driveRemoteCancelBtn = document.querySelector('#drive-remote-cancel-btn');
+
+    const roomRemoteUrlInput = document.querySelector('#room-remote-url');
+    const roomRemoteTitleInput = document.querySelector('#room-remote-title');
+    const roomRemoteRefererInput = document.querySelector('#room-remote-referer');
+    const roomRemoteAdvToggle = document.querySelector('#room-remote-adv-toggle');
+    const roomRemoteAdv = document.querySelector('#room-remote-adv');
+    const roomRemoteBtn = document.querySelector('#room-remote-btn');
+    const roomRemoteProgress = document.querySelector('#room-remote-progress');
+    const roomRemoteProgressName = document.querySelector('#room-remote-progress-name');
+    const roomRemoteProgressPct = document.querySelector('#room-remote-progress-pct');
+    const roomRemoteProgressFill = document.querySelector('#room-remote-progress-fill');
+    const roomRemoteProgressDetail = document.querySelector('#room-remote-progress-detail');
+    const roomRemoteCancelBtn = document.querySelector('#room-remote-cancel-btn');
+
+    const activeRemoteJobs = { personal: null, room: null };
+
+    function getRemoteUi(mode) {
+      return mode === 'room'
+        ? {
+            urlInput: roomRemoteUrlInput,
+            titleInput: roomRemoteTitleInput,
+            refererInput: roomRemoteRefererInput,
+            submitBtn: roomRemoteBtn,
+            progressCard: roomRemoteProgress,
+            progressName: roomRemoteProgressName,
+            progressPct: roomRemoteProgressPct,
+            progressFill: roomRemoteProgressFill,
+            progressDetail: roomRemoteProgressDetail,
+            cancelBtn: roomRemoteCancelBtn
+          }
+        : {
+            urlInput: driveRemoteUrlInput,
+            titleInput: driveRemoteTitleInput,
+            refererInput: driveRemoteRefererInput,
+            submitBtn: driveRemoteBtn,
+            progressCard: driveRemoteProgress,
+            progressName: driveRemoteProgressName,
+            progressPct: driveRemoteProgressPct,
+            progressFill: driveRemoteProgressFill,
+            progressDetail: driveRemoteProgressDetail,
+            cancelBtn: driveRemoteCancelBtn
+          };
+    }
+
+    function wireRemoteAdvToggle(btn, box) {
+      if (!btn || !box) return;
+      btn.addEventListener('click', () => {
+        const nextHidden = !box.hidden;
+        box.hidden = nextHidden;
+        btn.textContent = nextHidden ? 'Options ▾' : 'Options ▴';
+      });
+    }
+    wireRemoteAdvToggle(driveRemoteAdvToggle, driveRemoteAdv);
+    wireRemoteAdvToggle(roomRemoteAdvToggle, roomRemoteAdv);
+
+    function formatRemoteProgressDetail(job) {
+      if (!job) return 'Preparing…';
+      if (job.phase !== 'uploading' || !job.uploadedBytes) {
+        return job.message || 'Inspecting video link…';
+      }
+      const sent = formatFileSize(job.uploadedBytes);
+      const total = job.totalBytes ? formatFileSize(job.totalBytes) : 'Streaming';
+      const mbps = job.speedBps > 0 ? (job.speedBps / (1024 * 1024)).toFixed(1) : '0.0';
+      const eta = job.etaSeconds != null ? ` · ~${formatEta(job.etaSeconds)} left` : '';
+      return `${sent} / ${total} · ${mbps} MB/s${eta}`;
+    }
+
+    async function saveRemoteUploadResult(mode, job, contextMeta) {
+      const uploaded = job?.file || {};
+      const meta = job?.meta || {};
+      const fileId = uploaded.id;
+      if (!fileId) throw new Error('Completed without a Google Drive file ID.');
+
+      const metaW = uploaded.videoMediaMetadata?.width || meta.width || null;
+      const metaH = uploaded.videoMediaMetadata?.height || meta.height || null;
+      const metaDurMs = Number(uploaded.videoMediaMetadata?.durationMillis || 0);
+      const durationSec = metaDurMs > 0 ? Math.floor(metaDurMs / 1000) : (meta.duration || null);
+      const fileName = String(uploaded.name || job.fileName || 'video.mp4').slice(0, 260);
+      const cleanTitle = String(meta.title || job.title || fileName.replace(/\.[^.]+$/, '') || fileName).slice(0, 200);
+      const mimeType = String(uploaded.mimeType || 'video/mp4').slice(0, 120);
+      const sizeBytes = Math.max(0, Number(uploaded.size || job.uploadedBytes || 0));
+      const thumbnail = String(meta.thumbnail || '').slice(0, 150000);
+      const published = String(uploaded.createdTime || new Date().toISOString()).slice(0, 64);
+
+      if (mode === 'room') {
+        const roomCode = contextMeta.roomCode;
+        const uploaderName = String(contextMeta.uploaderName || 'Room Member').slice(0, 80);
+        const roomVideoDoc = {
+          id: `rm_${fileId}`.slice(0, 160),
+          driveFileId: fileId,
+          source: 'driveRoom',
+          roomCode,
+          title: cleanTitle,
+          fileName,
+          author: `Uploaded by ${uploaderName}`.slice(0, 120),
+          uploadedBy: uploaderName,
+          mimeType,
+          sizeBytes,
+          duration: durationSec,
+          width: metaW,
+          height: metaH,
+          thumbnail,
+          published,
+          createdAt: Date.now()
+        };
+        await setDoc(doc(db, 'drive_rooms', roomCode, 'videos', fileId), roomVideoDoc, { merge: true });
+        refreshRoomHostStatus();
+        showToast(`"${cleanTitle}" saved directly to Room ${roomCode}!`);
+      } else {
+        const docPayload = {
+          id: `gd_${fileId}`,
+          driveFileId: fileId,
+          source: 'drive',
+          title: cleanTitle,
+          fileName,
+          author: currentUser?.displayName ? `${currentUser.displayName} · Drive` : 'My Google Drive',
+          mimeType,
+          sizeBytes,
+          duration: durationSec,
+          width: metaW,
+          height: metaH,
+          thumbnail,
+          published,
+          createdAt: Date.now()
+        };
+        await setDoc(doc(db, 'users', currentUser.uid, 'driveVideos', fileId), docPayload, { merge: true });
+        userDriveVideos = [docPayload, ...userDriveVideos.filter(x => x.driveFileId !== fileId)];
+        refreshDriveQuota();
+        renderDriveTab();
+        showToast(`"${cleanTitle}" saved directly to Google Drive!`);
+      }
+    }
+
+    async function startRemoteUrlTransfer(mode = 'personal') {
+      if (activeRemoteJobs[mode]) {
+        showToast('A cloud transfer is already running here.');
+        return;
+      }
+      const ui = getRemoteUi(mode);
+      const rawUrl = String(ui.urlInput?.value || '').trim();
+      const customTitle = String(ui.titleInput?.value || '').trim();
+      const referer = String(ui.refererInput?.value || '').trim();
+
+      if (!/^https?:\/\/\S+/i.test(rawUrl)) {
+        showToast('Paste a valid http:// or https:// video link first.');
+        ui.urlInput?.focus();
+        return;
+      }
+
+      const contextMeta = {};
+      const body = {
+        mode,
+        url: rawUrl,
+        title: customTitle,
+        referer
+      };
+
+      if (mode === 'room') {
+        if (!activeSharedRoom?.roomCode || !activeSharedRoom?.driveFolderId) {
+          showToast('Open a Shared Room first.');
+          return;
+        }
+        const uploaderName = (joinRoomNameInput?.value || currentUser?.displayName || 'Room Member').trim().slice(0, 60) || 'Room Member';
+        body.roomCode = activeSharedRoom.roomCode;
+        body.driveFolderId = activeSharedRoom.driveFolderId;
+        body.pinHash = activeSharedRoom.pinHash || '';
+        body.uploaderName = uploaderName;
+        contextMeta.roomCode = activeSharedRoom.roomCode;
+        contextMeta.uploaderName = uploaderName;
+        setRoomStatus('');
+      } else {
+        let token = '';
+        try {
+          token = await ensureDriveToken({ interactive: true });
+        } catch (err) {
+          showToast(err?.message || 'Google Drive sign-in is required.');
+          return;
+        }
+        try {
+          if (driveStatusEl) {
+            driveStatusEl.classList.remove('error');
+            driveStatusEl.textContent = '';
+          }
+          body.accessToken = token;
+          body.driveFolderId = await ensureClearplayDriveFolder(token);
+        } catch (err) {
+          renderDriveStatusError(err?._driveInfo || { message: err?.message || 'Could not access Google Drive.' });
+          return;
+        }
+      }
+
+      if (ui.submitBtn) ui.submitBtn.disabled = true;
+      if (ui.progressCard) ui.progressCard.hidden = false;
+      if (ui.progressName) ui.progressName.textContent = customTitle || 'Connecting to video source…';
+      if (ui.progressPct) ui.progressPct.textContent = '0%';
+      if (ui.progressFill) ui.progressFill.style.width = '4%';
+      if (ui.progressDetail) ui.progressDetail.textContent = 'Starting cloud-to-Drive transfer…';
+      if (ui.cancelBtn) ui.cancelBtn.disabled = false;
+
+      try {
+        const startResp = await fetch(`${API_BASE}/api/remote-upload/start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const startJson = await startResp.json().catch(() => ({}));
+        if (!startResp.ok || !startJson?.jobId) {
+          throw new Error(startJson?.error || 'Could not start remote cloud transfer.');
+        }
+
+        const jobState = { jobId: startJson.jobId, cancelled: false, timer: null };
+        activeRemoteJobs[mode] = jobState;
+
+        const pollJob = async () => {
+          if (activeRemoteJobs[mode] !== jobState) return;
+          try {
+            const stResp = await fetch(`${API_BASE}/api/remote-upload/status/${encodeURIComponent(jobState.jobId)}`);
+            const job = await stResp.json().catch(() => ({}));
+            if (!stResp.ok) {
+              throw new Error(job?.error || 'Lost contact with cloud transfer.');
+            }
+            if (activeRemoteJobs[mode] !== jobState) return;
+
+            if (ui.progressName && (job.fileName || job.title)) {
+              ui.progressName.textContent = job.fileName || job.title;
+            }
+            const pct = typeof job.percent === 'number' ? job.percent : (job.phase === 'uploading' ? 25 : 8);
+            if (ui.progressPct) {
+              ui.progressPct.textContent = typeof job.percent === 'number' ? `${pct.toFixed(1)}%` : 'Live';
+            }
+            if (ui.progressFill) {
+              ui.progressFill.style.width = `${Math.max(4, Math.min(100, pct)).toFixed(1)}%`;
+            }
+            if (ui.progressDetail) {
+              ui.progressDetail.textContent = formatRemoteProgressDetail(job);
+            }
+
+            if (job.status === 'done') {
+              activeRemoteJobs[mode] = null;
+              if (ui.submitBtn) ui.submitBtn.disabled = false;
+              if (ui.urlInput) ui.urlInput.value = '';
+              if (ui.titleInput) ui.titleInput.value = '';
+              if (ui.progressPct) ui.progressPct.textContent = '100%';
+              if (ui.progressFill) ui.progressFill.style.width = '100%';
+              if (ui.progressDetail) ui.progressDetail.textContent = 'Saved to Google Drive in original quality!';
+              await saveRemoteUploadResult(mode, job, contextMeta);
+              setTimeout(() => {
+                if (ui.progressCard && !activeRemoteJobs[mode]) ui.progressCard.hidden = true;
+              }, 2400);
+              return;
+            }
+
+            if (job.status === 'cancelled') {
+              activeRemoteJobs[mode] = null;
+              if (ui.submitBtn) ui.submitBtn.disabled = false;
+              if (ui.progressCard) ui.progressCard.hidden = true;
+              showToast('Cloud transfer cancelled.');
+              return;
+            }
+
+            if (job.status === 'error') {
+              throw new Error(job.error || job.message || 'Remote download failed.');
+            }
+
+            jobState.timer = setTimeout(pollJob, 1200);
+          } catch (err) {
+            activeRemoteJobs[mode] = null;
+            if (ui.submitBtn) ui.submitBtn.disabled = false;
+            if (ui.progressCard) ui.progressCard.hidden = true;
+            const msg = err?.message || 'Remote download failed.';
+            if (mode === 'room') setRoomStatus(msg, true);
+            else renderDriveStatusError({ message: msg });
+            showToast(msg);
+          }
+        };
+
+        jobState.timer = setTimeout(pollJob, 700);
+      } catch (err) {
+        activeRemoteJobs[mode] = null;
+        if (ui.submitBtn) ui.submitBtn.disabled = false;
+        if (ui.progressCard) ui.progressCard.hidden = true;
+        const msg = err?.message || 'Could not start remote cloud transfer.';
+        if (mode === 'room') setRoomStatus(msg, true);
+        else renderDriveStatusError({ message: msg });
+        showToast(msg);
+      }
+    }
+
+    async function cancelRemoteUrlTransfer(mode = 'personal') {
+      const jobState = activeRemoteJobs[mode];
+      const ui = getRemoteUi(mode);
+      if (!jobState) {
+        if (ui.progressCard) ui.progressCard.hidden = true;
+        return;
+      }
+      jobState.cancelled = true;
+      if (ui.cancelBtn) ui.cancelBtn.disabled = true;
+      if (ui.progressDetail) ui.progressDetail.textContent = 'Cancelling cloud transfer…';
+      try {
+        await fetch(`${API_BASE}/api/remote-upload/cancel/${encodeURIComponent(jobState.jobId)}`, { method: 'POST' });
+      } catch (_) {}
+    }
+
+    if (driveRemoteBtn) driveRemoteBtn.addEventListener('click', () => startRemoteUrlTransfer('personal'));
+    if (driveRemoteUrlInput) {
+      driveRemoteUrlInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); startRemoteUrlTransfer('personal'); }
+      });
+    }
+    if (driveRemoteCancelBtn) driveRemoteCancelBtn.addEventListener('click', () => cancelRemoteUrlTransfer('personal'));
+
+    if (roomRemoteBtn) roomRemoteBtn.addEventListener('click', () => startRemoteUrlTransfer('room'));
+    if (roomRemoteUrlInput) {
+      roomRemoteUrlInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); startRemoteUrlTransfer('room'); }
+      });
+    }
+    if (roomRemoteCancelBtn) roomRemoteCancelBtn.addEventListener('click', () => cancelRemoteUrlTransfer('room'));
+
     const tvSeekOverlay = document.querySelector('#tv-seek-overlay');
     const tvSeekCenterIcon = document.querySelector('#tv-seek-center-icon');
     const tvSeekDelta = document.querySelector('#tv-seek-delta');
@@ -15034,7 +15506,22 @@
     const initialPlaylist = params.get('list') || '';
     const initialTab = params.get('tab');
     const initialRoom = (params.get('room') || '').trim().toUpperCase();
-    if (initial && /^[\w-]{11}$/.test(initial)) {
+    const sharedRaw = [params.get('share_url'), params.get('share_text')].filter(Boolean).join(' ');
+    const sharedUrlMatch = sharedRaw.match(/https?:\/\/[^\s"'<>]+/i);
+    const sharedVideoUrl = sharedUrlMatch ? sharedUrlMatch[0].replace(/[),.;]+$/, '') : '';
+    const sharedTitle = (params.get('share_title') || '').trim().slice(0, 160);
+
+    if (sharedVideoUrl) {
+      if (driveRemoteUrlInput) driveRemoteUrlInput.value = sharedVideoUrl;
+      if (roomRemoteUrlInput) roomRemoteUrlInput.value = sharedVideoUrl;
+      if (sharedTitle) {
+        if (driveRemoteTitleInput) driveRemoteTitleInput.value = sharedTitle;
+        if (roomRemoteTitleInput) roomRemoteTitleInput.value = sharedTitle;
+      }
+      if (initialTab === 'rooms') driveSubMode = 'rooms';
+      switchTab('drive', true);
+      showToast('Shared link ready — tap Download to Drive or open a Room!');
+    } else if (initial && /^[\w-]{11}$/.test(initial)) {
       loadPlayer({ id: initial, title: 'YouTube video', author: '', playlistId: initialPlaylist });
     } else if (initialPlaylist) {
       fetch(`${API_BASE}/api/playlist/${encodeURIComponent(initialPlaylist)}`)
@@ -15069,7 +15556,7 @@
       let swReloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadSwController || swReloading) return;
-        if (driveUploadCtrl.active || roomUploadCtrl.active) {
+        if (driveUploadCtrl.active || roomUploadCtrl.active || activeRemoteJobs.personal || activeRemoteJobs.room) {
           showToast('New Clearplay update installed — finish or pause upload then refresh.');
           return;
         }

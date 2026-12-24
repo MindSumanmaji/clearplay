@@ -8,6 +8,15 @@
   "background_color": "#07090f",
   "theme_color": "#07090f",
   "orientation": "any",
+  "share_target": {
+    "action": "/?tab=drive",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  },
   "icons": [
     {
       "src": "/icon-192.png",

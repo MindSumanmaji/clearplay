@@ -9,16 +9,18 @@ from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 from datetime import datetime, timezone
 import hashlib
 import html
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 import time
-from urllib.parse import parse_qs, quote, quote_plus, urlparse
+from urllib.parse import parse_qs, quote, quote_plus, unquote, urljoin, urlparse
 import xml.etree.ElementTree as ET
 
 import requests
@@ -53,6 +55,7 @@ SPONSOR_CATEGORIES = [
 
 
 @app.get("/")
+@app.get("/index.html")
 @app.get("/watch")
 def index():
     return send_from_directory(os.path.join(app.root_path, "static"), "index.html")
@@ -1917,7 +1920,10 @@ def stream_drive_media(ticket):
         if upstream.headers.get(h):
             resp_headers[h] = upstream.headers[h]
     if request.args.get("download") == "1":
-        resp_headers["Content-Disposition"] = _build_content_disposition(entry["name"], "", "mp4")
+        raw_name = str(entry.get("name") or "video.mp4")
+        base_name, raw_ext = os.path.splitext(raw_name)
+        dl_ext = raw_ext.lstrip(".").lower() if raw_ext else "mp4"
+        resp_headers["Content-Disposition"] = _build_content_disposition(base_name or raw_name, "", dl_ext)
 
     if request.method == "HEAD":
         upstream.close()
@@ -2720,6 +2726,819 @@ def rooms_export_to_drive():
         return jsonify({"error": str(err)}), 502
 
 
+# ==================== REMOTE URL UPLOAD (CLOUD-TO-DRIVE) ====================
+
+_REMOTE_UPLOAD_JOBS = {}
+_REMOTE_UPLOAD_LOCK = threading.Lock()
+_REMOTE_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024  # 4 MiB (exact multiple of 256 KiB for Drive Resumable API)
+_REMOTE_JOB_TTL = 3600
+_REMOTE_MAX_ACTIVE = 6
+
+_EXT_TO_MIME = {
+    "mp4": "video/mp4",
+    "m4v": "video/mp4",
+    "mkv": "video/x-matroska",
+    "webm": "video/webm",
+    "mov": "video/quicktime",
+    "avi": "video/x-msvideo",
+    "ts": "video/mp2t",
+    "m4a": "audio/mp4",
+    "mp3": "audio/mpeg",
+}
+_MIME_TO_EXT = {
+    "video/mp4": "mp4",
+    "video/x-m4v": "m4v",
+    "video/x-matroska": "mkv",
+    "video/webm": "webm",
+    "video/quicktime": "mov",
+    "video/x-msvideo": "avi",
+    "video/mp2t": "ts",
+    "audio/mp4": "m4a",
+    "audio/mpeg": "mp3",
+}
+
+
+def _is_safe_public_url(raw_url):
+    """Ensure URL is HTTP/HTTPS and resolves strictly to public IP addresses (anti-SSRF)."""
+    val = str(raw_url or "").strip()
+    if not val or len(val) > 4096:
+        return False
+    try:
+        parsed = urlparse(val)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip()
+        if not host:
+            return False
+        infos = socket.getaddrinfo(host, None)
+        if not infos:
+            return False
+        for info in infos:
+            addr = info[4][0].split("%")[0]
+            ip = ipaddress.ip_address(addr)
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_multicast
+                or ip.is_reserved
+                or ip.is_unspecified
+            ):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _open_safe_stream(url, headers, timeout=(10, 30), max_redirects=6):
+    """Open an HTTP stream while validating every redirect target against SSRF."""
+    cur_url = url
+    for _ in range(max_redirects + 1):
+        if not _is_safe_public_url(cur_url):
+            raise ValueError("Blocked unsafe or private network URL.")
+        resp = requests.get(
+            cur_url,
+            headers=headers,
+            stream=True,
+            allow_redirects=False,
+            timeout=timeout,
+        )
+        if resp.status_code in (301, 302, 303, 307, 308):
+            loc = resp.headers.get("Location") or ""
+            resp.close()
+            if not loc:
+                raise RuntimeError(f"Redirect without Location (HTTP {resp.status_code}).")
+            cur_url = urljoin(cur_url, loc)
+            continue
+        return resp, cur_url
+    raise RuntimeError("Too many redirects while fetching remote video URL.")
+
+
+def _sanitize_remote_filename(name, default_ext="mp4"):
+    cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', " ", str(name or "")).strip()
+    cleaned = " ".join(cleaned.split())[:170]
+    if not cleaned:
+        cleaned = f"remote_video_{int(time.time())}"
+    if not re.search(r"\.(mp4|mkv|webm|mov|m4v|avi|ts|m4a|mp3)$", cleaned, re.I):
+        cleaned = f"{cleaned}.{default_ext}"
+    return cleaned[:180]
+
+
+def _infer_remote_media_names(custom_title, resp, final_url, fallback_ext="mp4"):
+    ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    ext_from_ctype = _MIME_TO_EXT.get(ctype, "")
+
+    cd = resp.headers.get("Content-Disposition") or ""
+    cd_name = ""
+    m_star = re.search(r"filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)", cd)
+    if m_star:
+        cd_name = unquote(m_star.group(1).strip().strip('"'))
+    else:
+        m_plain = re.search(r'filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;\r\n]+)', cd)
+        if m_plain:
+            cd_name = (m_plain.group(1) or m_plain.group(2) or "").strip()
+
+    url_base = unquote(os.path.basename(urlparse(final_url).path or "")).strip()
+    candidate = custom_title.strip() if custom_title and custom_title.strip() else (cd_name or url_base or f"Remote Video {int(time.time())}")
+
+    ext_match = re.search(r"\.([A-Za-z0-9]{2,5})$", candidate)
+    ext = ext_match.group(1).lower() if ext_match else (ext_from_ctype or fallback_ext)
+    if ext not in _EXT_TO_MIME:
+        ext = ext_from_ctype or fallback_ext
+
+    file_name = _sanitize_remote_filename(candidate, default_ext=ext)
+    title = re.sub(r"\.[^.]+$", "", file_name) or file_name
+    mime_type = _EXT_TO_MIME.get(ext, ctype if ctype.startswith(("video/", "audio/")) else "video/mp4")
+    return title[:200], file_name[:260], mime_type
+
+
+def _init_drive_resumable_session(token, folder_id, file_name, mime_type, description="", app_props=None):
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": mime_type,
+    }
+    body = {
+        "name": file_name,
+        "parents": [folder_id],
+        "description": description or "Remote URL upload via Clearplay Studio",
+    }
+    if app_props:
+        body["appProperties"] = app_props
+
+    resp = requests.post(
+        "https://www.googleapis.com/upload/drive/v3/files",
+        params={
+            "uploadType": "resumable",
+            "fields": "id,name,size,mimeType,createdTime,videoMediaMetadata",
+        },
+        headers=headers,
+        json=body,
+        timeout=(8, 20),
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Google Drive upload init failed (HTTP {resp.status_code}): {resp.text[:180]}")
+    session_url = resp.headers.get("Location") or ""
+    if not session_url:
+        raise RuntimeError("Google Drive did not return a resumable upload session URL.")
+    return session_url
+
+
+def _update_remote_job(job_id, **fields):
+    with _REMOTE_UPLOAD_LOCK:
+        job = _REMOTE_UPLOAD_JOBS.get(job_id)
+        if not job:
+            return
+        job.update(fields)
+        job["updatedAt"] = time.time()
+
+
+def _put_drive_chunk_with_retry(session_url, chunk_bytes, start, end, total_hdr, cancel_event):
+    last_err = None
+    for attempt in range(3):
+        if cancel_event.is_set():
+            raise InterruptedError("Upload cancelled.")
+        try:
+            resp = requests.put(
+                session_url,
+                headers={
+                    "Content-Length": str(len(chunk_bytes)),
+                    "Content-Range": f"bytes {start}-{end - 1}/{total_hdr}",
+                },
+                data=chunk_bytes,
+                timeout=(10, 90),
+            )
+            if resp.status_code in (200, 201):
+                return "done", (resp.json() if resp.text else {})
+            if resp.status_code == 308:
+                return "continue", None
+            if resp.status_code in (404, 410):
+                raise RuntimeError("Google Drive upload session expired.")
+            if resp.status_code >= 500 or resp.status_code == 429:
+                last_err = RuntimeError(f"Google Drive temporary error (HTTP {resp.status_code}).")
+            else:
+                raise RuntimeError(f"Google Drive rejected upload chunk (HTTP {resp.status_code}): {resp.text[:160]}")
+        except (requests.RequestException, ValueError) as err:
+            last_err = err
+        if attempt < 2:
+            if cancel_event.wait(1.5 * (attempt + 1)):
+                raise InterruptedError("Upload cancelled.")
+    raise last_err or RuntimeError("Google Drive upload chunk failed.")
+
+
+def _stream_chunks_to_drive(job_id, byte_iter, session_url, known_total, cancel_event):
+    """Buffer byte_iter into exact 4 MiB chunks (256 KiB-aligned) and pipe directly to Google Drive."""
+    buf = bytearray()
+    offset = 0
+    started_at = time.time()
+    uploaded_file = None
+
+    def _emit_progress(sent):
+        elapsed = max(0.001, time.time() - started_at)
+        bps = sent / elapsed if elapsed >= 0.4 else 0.0
+        eta = None
+        if known_total and known_total > sent and bps > 1024:
+            eta = max(0, int((known_total - sent) / bps))
+        pct = None
+        if known_total and known_total > 0:
+            pct = min(99.9, round((sent / known_total) * 100, 1))
+        _update_remote_job(
+            job_id,
+            phase="uploading",
+            uploadedBytes=sent,
+            totalBytes=known_total,
+            percent=pct,
+            speedBps=round(bps),
+            etaSeconds=eta,
+        )
+
+    for piece in byte_iter:
+        if cancel_event.is_set():
+            raise InterruptedError("Upload cancelled.")
+        if not piece:
+            continue
+        buf.extend(piece)
+        while len(buf) > _REMOTE_UPLOAD_CHUNK_BYTES:
+            if cancel_event.is_set():
+                raise InterruptedError("Upload cancelled.")
+            chunk = bytes(buf[:_REMOTE_UPLOAD_CHUNK_BYTES])
+            del buf[:_REMOTE_UPLOAD_CHUNK_BYTES]
+            end = offset + _REMOTE_UPLOAD_CHUNK_BYTES
+            status_flag, payload = _put_drive_chunk_with_retry(
+                session_url,
+                chunk,
+                offset,
+                end,
+                str(known_total) if (known_total and known_total >= end) else "*",
+                cancel_event,
+            )
+            offset = end
+            _emit_progress(offset)
+            if status_flag == "done":
+                uploaded_file = payload
+                break
+        if uploaded_file is not None:
+            break
+
+    if cancel_event.is_set():
+        raise InterruptedError("Upload cancelled.")
+
+    if uploaded_file is None:
+        if offset == 0 and len(buf) == 0:
+            raise RuntimeError("Source stream returned 0 bytes.")
+        if len(buf) > 0:
+            final_chunk = bytes(buf)
+            end = offset + len(final_chunk)
+            status_flag, payload = _put_drive_chunk_with_retry(
+                session_url,
+                final_chunk,
+                offset,
+                end,
+                str(end),
+                cancel_event,
+            )
+            offset = end
+            uploaded_file = payload or {}
+
+    _update_remote_job(
+        job_id,
+        uploadedBytes=offset,
+        totalBytes=offset,
+        percent=100.0,
+        etaSeconds=0,
+    )
+    return uploaded_file or {}
+
+
+def _pick_ytdlp_stream_plan(info, ffmpeg_exe):
+    """Choose direct progressive stream or ffmpeg pipe plan from yt-dlp info."""
+    formats = info.get("formats") or []
+    direct_prog = []
+    hls_prog = []
+    adaptive_v = []
+    adaptive_a = []
+
+    for f in formats:
+        url = f.get("url")
+        if not url or not _is_safe_public_url(url):
+            continue
+        proto = str(f.get("protocol") or "").lower()
+        vcodec = str(f.get("vcodec") or "none").lower()
+        acodec = str(f.get("acodec") or "none").lower()
+        ext = str(f.get("ext") or "").lower()
+        height = _safe_int(f.get("height")) or 0
+        tbr = float(f.get("tbr") or 0)
+        size = _safe_int(f.get("filesize") or f.get("filesize_approx"))
+        hdrs = dict(f.get("http_headers") or info.get("http_headers") or {})
+        is_hls = "m3u8" in proto or ".m3u8" in urlparse(url).path.lower()
+
+        if vcodec != "none" and acodec != "none":
+            entry = {"url": url, "ext": ext or "mp4", "height": height, "tbr": tbr, "size": size, "headers": hdrs}
+            if is_hls:
+                hls_prog.append(entry)
+            elif proto in ("http", "https", ""):
+                direct_prog.append(entry)
+        elif vcodec != "none" and acodec == "none":
+            if proto in ("http", "https", "") or is_hls:
+                adaptive_v.append({"url": url, "ext": ext, "vcodec": vcodec, "height": height, "tbr": tbr, "headers": hdrs, "is_hls": is_hls})
+        elif vcodec == "none" and acodec != "none":
+            if proto in ("http", "https", "") or is_hls:
+                adaptive_a.append({"url": url, "ext": ext, "acodec": acodec, "tbr": tbr, "headers": hdrs, "is_hls": is_hls})
+
+    if not direct_prog and not hls_prog and not (adaptive_v and adaptive_a):
+        top_url = info.get("url")
+        if top_url and _is_safe_public_url(top_url):
+            top_proto = str(info.get("protocol") or "").lower()
+            is_hls = "m3u8" in top_proto or ".m3u8" in urlparse(top_url).path.lower()
+            entry = {
+                "url": top_url,
+                "ext": str(info.get("ext") or "mp4").lower(),
+                "height": _safe_int(info.get("height")) or 0,
+                "tbr": float(info.get("tbr") or 0),
+                "size": _safe_int(info.get("filesize") or info.get("filesize_approx")),
+                "headers": dict(info.get("http_headers") or {}),
+            }
+            if is_hls:
+                hls_prog.append(entry)
+            else:
+                direct_prog.append(entry)
+
+    direct_prog.sort(key=lambda x: (x["height"], 1 if x["ext"] == "mp4" else 0, x["tbr"]), reverse=True)
+    hls_prog.sort(key=lambda x: (x["height"], x["tbr"]), reverse=True)
+    adaptive_v.sort(key=lambda x: (x["height"], 1 if ("avc1" in x["vcodec"] or "h264" in x["vcodec"]) else 0, x["tbr"]), reverse=True)
+    adaptive_a.sort(key=lambda x: (1 if ("mp4a" in x["acodec"] or "aac" in x["acodec"]) else 0, x["tbr"]), reverse=True)
+
+    best_prog = direct_prog[0] if direct_prog else None
+    best_adapt_h = adaptive_v[0]["height"] if (adaptive_v and adaptive_a) else 0
+
+    if best_prog and (best_prog["height"] >= max(720, best_adapt_h) or not ffmpeg_exe):
+        return {"kind": "direct", "stream": best_prog}
+
+    if ffmpeg_exe and adaptive_v and adaptive_a:
+        v = adaptive_v[0]
+        # Match AAC audio when video is H.264/MP4 so we can remux cleanly into fragmented MP4
+        is_h264 = "avc1" in v["vcodec"] or "h264" in v["vcodec"] or v["ext"] == "mp4"
+        aac_aud = next((a for a in adaptive_a if "mp4a" in a["acodec"] or "aac" in a["acodec"] or a["ext"] in ("m4a", "mp4")), None)
+        if is_h264 and aac_aud:
+            return {"kind": "ffmpeg_mux", "video": v, "audio": aac_aud, "container": "mp4"}
+        return {"kind": "ffmpeg_mux", "video": v, "audio": adaptive_a[0], "container": "mkv"}
+
+    if ffmpeg_exe and hls_prog:
+        return {"kind": "ffmpeg_hls", "stream": hls_prog[0], "container": "mp4"}
+
+    if best_prog:
+        return {"kind": "direct", "stream": best_prog}
+
+    return None
+
+
+def _build_ffmpeg_headers_arg(headers_dict):
+    lines = []
+    for k, v in (headers_dict or {}).items():
+        lk = str(k or "").strip()
+        lv = str(v or "").replace("\r", "").replace("\n", "").strip()
+        if lk and lv and lk.lower() in ("user-agent", "referer", "origin", "cookie"):
+            lines.append(f"{lk}: {lv}")
+    return ("\r\n".join(lines) + "\r\n") if lines else ""
+
+
+def _run_remote_upload_job(job_id, params):
+    cancel_event = params["cancel_event"]
+    source_url = params["url"]
+    custom_title = params["title"]
+    referer = params["referer"]
+    drive_token = params["drive_token"]
+    folder_id = params["folder_id"]
+    mode = params["mode"]
+    room_code = params.get("room_code") or ""
+    uploader_name = params.get("uploader_name") or "Room Member"
+
+    req_headers = {
+        "User-Agent": YT_WEB_HEADERS["User-Agent"],
+        "Accept": "*/*",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if referer:
+        req_headers["Referer"] = referer
+
+    description = (
+        f"Remote URL upload to Clearplay Room {room_code} by {uploader_name}"
+        if mode == "room"
+        else "Remote URL upload via Clearplay Studio (Original Quality)"
+    )
+    app_props = {"roomCode": room_code, "uploadedBy": uploader_name[:60]} if mode == "room" else None
+
+    resp = None
+    proc = None
+    session_url = ""
+
+    def _cleanup_aborted_session():
+        if session_url:
+            try:
+                requests.delete(session_url, timeout=(4, 8))
+            except Exception:
+                pass
+
+    try:
+        _update_remote_job(job_id, status="running", phase="probing", message="Inspecting video link…")
+
+        # 1. Try direct media probe first
+        final_url = source_url
+        is_hls = False
+        direct_ok = False
+        try:
+            resp, final_url = _open_safe_stream(source_url, req_headers, timeout=(10, 25))
+            if resp.ok:
+                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                path_lower = urlparse(final_url).path.lower()
+                is_hls = ctype in ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl") or path_lower.endswith(".m3u8")
+                is_text = ctype.startswith("text/") or "html" in ctype or "json" in ctype or "xml" in ctype
+                has_media_ext = bool(re.search(r"\.(mp4|mkv|webm|mov|m4v|avi|ts|m4a|mp3)$", path_lower))
+                if not is_hls and not is_text and (ctype.startswith(("video/", "audio/")) or ctype in ("application/octet-stream", "binary/octet-stream") or has_media_ext):
+                    direct_ok = True
+            elif resp.status_code in (401, 403, 404, 410):
+                # Keep status code hint if yt-dlp also fails
+                http_err_code = resp.status_code
+                resp.close()
+                resp = None
+            else:
+                resp.close()
+                resp = None
+        except ValueError:
+            raise
+        except Exception:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+                resp = None
+            http_err_code = None
+        else:
+            http_err_code = None
+
+        if cancel_event.is_set():
+            raise InterruptedError("Upload cancelled.")
+
+        if direct_ok and resp is not None:
+            title, file_name, mime_type = _infer_remote_media_names(custom_title, resp, final_url)
+            known_total = _safe_int(resp.headers.get("Content-Length")) if not resp.headers.get("Content-Encoding") else None
+            _update_remote_job(
+                job_id,
+                phase="initializing",
+                title=title,
+                fileName=file_name,
+                totalBytes=known_total,
+                message=f"Starting direct transfer for {file_name}…",
+            )
+            session_url = _init_drive_resumable_session(
+                drive_token, folder_id, file_name, mime_type,
+                description=description, app_props=app_props,
+            )
+            drive_token = ""  # Drop OAuth token once session URL is minted
+            _update_remote_job(job_id, phase="uploading", message="Transferring directly to Google Drive…")
+            uploaded_file = _stream_chunks_to_drive(
+                job_id,
+                resp.iter_content(chunk_size=524288),
+                session_url,
+                known_total,
+                cancel_event,
+            )
+            meta = {"title": title, "duration": None, "width": None, "height": None, "thumbnail": ""}
+        else:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+                resp = None
+
+            _update_remote_job(job_id, phase="extracting", message="Extracting video stream from webpage…")
+            ydl_opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "noplaylist": True,
+                "socket_timeout": 15,
+                "retries": 1,
+                "http_headers": req_headers,
+            }
+            info = None
+            ydl_err = None
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(source_url, download=False)
+            except Exception as err:
+                ydl_err = err
+
+            if not info and is_hls:
+                info = {
+                    "title": custom_title or "Remote Stream",
+                    "url": final_url,
+                    "protocol": "m3u8_native",
+                    "ext": "mp4",
+                    "http_headers": req_headers,
+                }
+
+            if not info:
+                if http_err_code == 403:
+                    raise RuntimeError("Target website blocked server access (HTTP 403). Try adding a Referer header or pasting a direct video CDN link.")
+                detail = str(ydl_err or "No playable video stream found on this URL.")
+                raise RuntimeError(f"Could not extract video: {detail[:180]}")
+
+            ffmpeg_exe = _get_ffmpeg_exe()
+            plan = _pick_ytdlp_stream_plan(info, ffmpeg_exe)
+            if not plan:
+                raise RuntimeError("No compatible downloadable video stream found on this URL.")
+
+            raw_title = (custom_title or info.get("title") or f"Remote Video {int(time.time())}").strip()
+            meta = {
+                "title": raw_title[:200],
+                "duration": _safe_int(info.get("duration")),
+                "width": _safe_int(info.get("width")),
+                "height": _safe_int(info.get("height")),
+                "thumbnail": str(info.get("thumbnail") or "")[:150000],
+            }
+
+            if plan["kind"] == "direct":
+                stream = plan["stream"]
+                s_headers = {**req_headers, **(stream.get("headers") or {})}
+                resp, stream_final_url = _open_safe_stream(stream["url"], s_headers, timeout=(10, 30))
+                if not resp.ok:
+                    code = resp.status_code
+                    resp.close()
+                    raise RuntimeError(f"Upstream video host returned HTTP {code}.")
+                title, file_name, mime_type = _infer_remote_media_names(
+                    raw_title, resp, stream_final_url, fallback_ext=stream.get("ext") or "mp4"
+                )
+                known_total = stream.get("size") or (_safe_int(resp.headers.get("Content-Length")) if not resp.headers.get("Content-Encoding") else None)
+                meta["title"] = title
+                if not meta["height"] and stream.get("height"):
+                    meta["height"] = stream["height"]
+
+                _update_remote_job(
+                    job_id,
+                    phase="initializing",
+                    title=title,
+                    fileName=file_name,
+                    totalBytes=known_total,
+                    message=f"Starting stream transfer for {file_name}…",
+                )
+                session_url = _init_drive_resumable_session(
+                    drive_token, folder_id, file_name, mime_type,
+                    description=description, app_props=app_props,
+                )
+                drive_token = ""
+                _update_remote_job(job_id, phase="uploading", message="Transferring directly to Google Drive…")
+                uploaded_file = _stream_chunks_to_drive(
+                    job_id,
+                    resp.iter_content(chunk_size=524288),
+                    session_url,
+                    known_total,
+                    cancel_event,
+                )
+            else:
+                container = plan["container"]
+                ext = "mkv" if container == "mkv" else "mp4"
+                mime_type = _EXT_TO_MIME[ext]
+                file_name = _sanitize_remote_filename(raw_title, default_ext=ext)
+                title = re.sub(r"\.[^.]+$", "", file_name) or file_name
+                meta["title"] = title
+
+                cmd = [ffmpeg_exe, "-loglevel", "error"]
+                if plan["kind"] == "ffmpeg_mux":
+                    v = plan["video"]
+                    a = plan["audio"]
+                    if not meta["height"] and v.get("height"):
+                        meta["height"] = v["height"]
+                    vh_arg = _build_ffmpeg_headers_arg({**req_headers, **(v.get("headers") or {})})
+                    ah_arg = _build_ffmpeg_headers_arg({**req_headers, **(a.get("headers") or {})})
+                    if vh_arg:
+                        cmd.extend(["-headers", vh_arg])
+                    cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4", "-i", v["url"]])
+                    if ah_arg:
+                        cmd.extend(["-headers", ah_arg])
+                    cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4", "-i", a["url"]])
+                    cmd.extend(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "copy"])
+                else:
+                    st = plan["stream"]
+                    if not meta["height"] and st.get("height"):
+                        meta["height"] = st["height"]
+                    sh_arg = _build_ffmpeg_headers_arg({**req_headers, **(st.get("headers") or {})})
+                    if sh_arg:
+                        cmd.extend(["-headers", sh_arg])
+                    cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4", "-i", st["url"]])
+                    cmd.extend(["-c", "copy"])
+                    if container == "mp4":
+                        cmd.extend(["-bsf:a", "aac_adtstoasc"])
+
+                if container == "mp4":
+                    cmd.extend(["-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"])
+                else:
+                    cmd.extend(["-f", "matroska", "pipe:1"])
+
+                _update_remote_job(
+                    job_id,
+                    phase="initializing",
+                    title=title,
+                    fileName=file_name,
+                    totalBytes=None,
+                    message=f"Remuxing & streaming {file_name} to Google Drive…",
+                )
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=524288)
+                first_chunk = proc.stdout.read(65536)
+                if not first_chunk:
+                    err_txt = ""
+                    try:
+                        err_txt = (proc.stderr.read() or b"").decode("utf-8", "ignore")[:240]
+                    except Exception:
+                        pass
+                    raise RuntimeError(f"Could not read stream via ffmpeg: {err_txt or 'empty stream'}")
+
+                session_url = _init_drive_resumable_session(
+                    drive_token, folder_id, file_name, mime_type,
+                    description=description, app_props=app_props,
+                )
+                drive_token = ""
+                _update_remote_job(job_id, phase="uploading", message="Transferring stream directly to Google Drive…")
+
+                def _proc_iter():
+                    yield first_chunk
+                    while True:
+                        if cancel_event.is_set():
+                            break
+                        block = proc.stdout.read(524288)
+                        if not block:
+                            try:
+                                rc = proc.wait(timeout=5)
+                            except Exception:
+                                rc = None
+                            if rc not in (0, None) and not cancel_event.is_set():
+                                err_txt = ""
+                                try:
+                                    err_txt = (proc.stderr.read() or b"").decode("utf-8", "ignore")[:200]
+                                except Exception:
+                                    pass
+                                raise RuntimeError(f"Stream interrupted (ffmpeg exit {rc}): {err_txt or 'upstream closed'}")
+                            break
+                        yield block
+
+                uploaded_file = _stream_chunks_to_drive(job_id, _proc_iter(), session_url, None, cancel_event)
+
+        if not uploaded_file.get("id"):
+            raise RuntimeError("Upload completed without returning a Google Drive file ID.")
+
+        _update_remote_job(
+            job_id,
+            status="done",
+            phase="done",
+            percent=100.0,
+            message="Saved to Google Drive in original quality!",
+            file=uploaded_file,
+            meta=meta,
+        )
+    except InterruptedError:
+        _cleanup_aborted_session()
+        _update_remote_job(job_id, status="cancelled", phase="cancelled", message="Remote upload cancelled.")
+    except Exception as err:
+        _cleanup_aborted_session()
+        _update_remote_job(job_id, status="error", phase="error", error=str(err), message=str(err))
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+        if proc is not None:
+            for pipe in (proc.stdout, proc.stderr):
+                try:
+                    if pipe:
+                        pipe.close()
+                except Exception:
+                    pass
+            try:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            except Exception:
+                pass
+
+
+@app.post("/api/remote-upload/start")
+def remote_upload_start():
+    """Start a zero-disk background transfer from a remote URL directly to Google Drive."""
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "personal").strip().lower()
+    raw_url = str(data.get("url") or "").strip()
+    custom_title = str(data.get("title") or "").strip()[:180]
+    referer = str(data.get("referer") or "").replace("\r", "").replace("\n", "").strip()[:500]
+
+    if mode not in ("personal", "room"):
+        return jsonify({"error": "Invalid upload mode."}), 400
+    if not _is_safe_public_url(raw_url):
+        return jsonify({"error": "Enter a valid public HTTP/HTTPS video URL."}), 400
+    if referer and not _is_safe_public_url(referer):
+        return jsonify({"error": "Invalid Referer URL."}), 400
+
+    try:
+        if mode == "room":
+            room_code = str(data.get("roomCode") or "").strip().upper()
+            folder_id = str(data.get("driveFolderId") or "").strip()
+            pin_hash = str(data.get("pinHash") or "").strip().lower()
+            uploader_name = str(data.get("uploaderName") or "Room Member").strip()[:60] or "Room Member"
+            drive_token = _get_host_drive_access_token()
+            _verify_room_folder(drive_token, folder_id, room_code, pin_hash)
+        else:
+            room_code = ""
+            uploader_name = ""
+            drive_token = str(data.get("accessToken") or "").strip()
+            if len(drive_token) < 20 or len(drive_token) > 4096:
+                return jsonify({"error": "Connect Google Drive first before remote downloading."}), 401
+            folder_id = str(data.get("driveFolderId") or "").strip()
+            if not _DRIVE_FILE_ID.fullmatch(folder_id):
+                folder_id = _ensure_host_drive_folder(drive_token, "Clearplay Uploads")
+    except PermissionError as err:
+        return jsonify({"error": str(err)}), 403
+    except Exception as err:
+        return jsonify({"error": str(err)}), 502
+
+    now = time.time()
+    job_id = secrets.token_urlsafe(16)
+    cancel_event = threading.Event()
+    with _REMOTE_UPLOAD_LOCK:
+        stale = [k for k, v in _REMOTE_UPLOAD_JOBS.items() if now - v.get("updatedAt", now) > _REMOTE_JOB_TTL]
+        for k in stale:
+            _REMOTE_UPLOAD_JOBS.pop(k, None)
+        active_count = sum(1 for v in _REMOTE_UPLOAD_JOBS.values() if v.get("status") in ("queued", "running"))
+        if active_count >= _REMOTE_MAX_ACTIVE:
+            return jsonify({"error": "Server is busy with other remote transfers. Please wait a minute and retry."}), 429
+        _REMOTE_UPLOAD_JOBS[job_id] = {
+            "jobId": job_id,
+            "mode": mode,
+            "roomCode": room_code,
+            "status": "queued",
+            "phase": "probing",
+            "title": custom_title or "Remote video",
+            "fileName": "",
+            "uploadedBytes": 0,
+            "totalBytes": None,
+            "percent": 0.0,
+            "speedBps": 0,
+            "etaSeconds": None,
+            "message": "Queued for cloud transfer…",
+            "error": "",
+            "file": None,
+            "meta": None,
+            "createdAt": now,
+            "updatedAt": now,
+            "_cancel_event": cancel_event,
+        }
+
+    worker = threading.Thread(
+        target=_run_remote_upload_job,
+        args=(job_id, {
+            "url": raw_url,
+            "title": custom_title,
+            "referer": referer,
+            "drive_token": drive_token,
+            "folder_id": folder_id,
+            "mode": mode,
+            "room_code": room_code,
+            "uploader_name": uploader_name,
+            "cancel_event": cancel_event,
+        }),
+        daemon=True,
+    )
+    worker.start()
+    return jsonify({"jobId": job_id}), 202
+
+
+@app.get("/api/remote-upload/status/<job_id>")
+def remote_upload_status(job_id):
+    with _REMOTE_UPLOAD_LOCK:
+        job = _REMOTE_UPLOAD_JOBS.get(job_id or "")
+        if not job:
+            return jsonify({"error": "Remote upload job not found or expired."}), 404
+        payload = {k: v for k, v in job.items() if not k.startswith("_")}
+    return jsonify(payload)
+
+
+@app.post("/api/remote-upload/cancel/<job_id>")
+def remote_upload_cancel(job_id):
+    with _REMOTE_UPLOAD_LOCK:
+        job = _REMOTE_UPLOAD_JOBS.get(job_id or "")
+        if not job:
+            return jsonify({"error": "Remote upload job not found."}), 404
+        ev = job.get("_cancel_event")
+        if ev:
+            ev.set()
+        if job.get("status") in ("queued", "running"):
+            job["status"] = "cancelling"
+            job["message"] = "Cancelling transfer…"
+            job["updatedAt"] = time.time()
+    return jsonify({"ok": True})
+
+
 @app.get("/health")
 def health():
     return jsonify({
@@ -2727,6 +3546,7 @@ def health():
         "audio_stream_proxy": True,
         "download_proxy": True,
         "drive_stream_proxy": True,
+        "remote_upload": True,
         "ffmpeg": bool(_get_ffmpeg_exe()),
     })
 
