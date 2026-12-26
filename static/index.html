@@ -5674,6 +5674,7 @@
             <div class="section-head">
               <h2>My Drive Videos</h2>
               <div class="section-actions">
+                <button id="drive-server-btn" class="ghost-btn" type="button">⚙ Server</button>
                 <button id="drive-connect-btn" class="ghost-btn" type="button">🔗 Connect Google Drive</button>
                 <button id="drive-refresh-btn" class="ghost-btn" type="button">↻ Sync</button>
               </div>
@@ -5786,6 +5787,7 @@
           <div class="section-head">
             <h2>Shared Watch Rooms</h2>
             <div class="section-actions">
+              <button id="room-server-btn" class="ghost-btn" type="button">⚙ Server URL</button>
               <button id="room-status-refresh-btn" class="ghost-btn" type="button">↻ Check Host Drive</button>
             </div>
           </div>
@@ -6252,6 +6254,26 @@
         <button id="close-settings" class="close" aria-label="Close settings">×</button>
       </div>
       <div id="categories"></div>
+    </section>
+  </div>
+
+  <div id="server-modal" class="modal-backdrop" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="server-modal-title">
+      <div class="modal-head">
+        <h2 id="server-modal-title">Backend Server URL</h2>
+        <button id="close-server-modal" class="close" type="button" aria-label="Close server settings">×</button>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.5;">
+        Point Clearplay to your own Windows/Mac/Linux laptop or free VPS tunnel (e.g. Cloudflare Tunnel <code>https://xxxx.trycloudflare.com</code>) when Render is suspended or for full-speed transfers. You can also open <code>?api=https://...</code> directly.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <input id="server-url-input" class="room-input" type="url" placeholder="https://your-tunnel.trycloudflare.com" autocomplete="off" style="width:100%;" />
+        <p id="server-url-status" style="font-size:12px;color:var(--muted);margin:0;"></p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+          <button id="server-reset-btn" class="secondary" type="button">Use Default Render</button>
+          <button id="server-save-btn" class="primary" type="button">Save &amp; Connect</button>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -6754,8 +6776,64 @@
     const db = getFirestore(app);
     const googleProvider = new GoogleAuthProvider();
 
+    const DEFAULT_CLOUD_API_BASE = 'https://clearplay.onrender.com';
+    const CUSTOM_API_STORAGE_KEY = 'clearplay_api_base';
+
+    function sanitizeApiBaseInput(raw) {
+      const val = String(raw || '').trim().replace(/\/+$/, '');
+      if (!val || ['default', 'reset', 'clear'].includes(val.toLowerCase())) return '';
+      try {
+        const u = new URL(val);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+        const cleanPath = u.pathname.replace(/\/+$/, '');
+        return `${u.protocol}//${u.host}${cleanPath}`;
+      } catch (_) {
+        return '';
+      }
+    }
+
+    try {
+      const qsApi = new URLSearchParams(location.search).get('api');
+      if (qsApi !== null) {
+        const cleanQs = sanitizeApiBaseInput(qsApi);
+        if (cleanQs) localStorage.setItem(CUSTOM_API_STORAGE_KEY, cleanQs);
+        else localStorage.removeItem(CUSTOM_API_STORAGE_KEY);
+        const cleanedUrl = new URL(location.href);
+        cleanedUrl.searchParams.delete('api');
+        history.replaceState(null, '', cleanedUrl.toString());
+      }
+    } catch (_) {}
+
     const IS_LOCAL_HOST = ['localhost', '127.0.0.1'].includes(location.hostname);
-    const API_BASE = window.CLEARPLAY_API_BASE || (IS_LOCAL_HOST ? location.origin : 'https://clearplay.onrender.com');
+    let API_BASE = window.CLEARPLAY_API_BASE
+      || sanitizeApiBaseInput((() => { try { return localStorage.getItem(CUSTOM_API_STORAGE_KEY); } catch (_) { return ''; } })())
+      || (IS_LOCAL_HOST ? location.origin : DEFAULT_CLOUD_API_BASE);
+
+    async function readJsonOrSuspendedError(resp, fallbackMsg = '') {
+      const text = await resp.text().catch(() => '');
+      let parsed = null;
+      try {
+        parsed = text ? JSON.parse(text) : {};
+      } catch (_) {
+        parsed = null;
+      }
+      const isRenderSuspended = resp.status === 503 && !parsed?.error && (
+        /suspended by its owner|service suspended|x-render/i.test(text)
+        || String(resp.url || API_BASE || '').includes('onrender.com')
+      );
+      if (isRenderSuspended) {
+        return {
+          data: parsed || {},
+          suspended: true,
+          error: 'Render backend is suspended (5 GB monthly bandwidth limit reached). Tap ⚙ Server URL to switch to your Laptop/VPS tunnel.'
+        };
+      }
+      return {
+        data: parsed || {},
+        suspended: false,
+        error: parsed?.error || fallbackMsg || `Server error (HTTP ${resp.status}).`
+      };
+    }
 
     // Silently wake up the backend on initial page load to reduce search cold-start drops
     fetch(`${API_BASE}/health`, { method: 'GET' }).catch(() => {});
@@ -6773,13 +6851,9 @@
           if (resp.ok) {
             return await resp.json();
           }
-          let errText = '';
-          try {
-            const payload = await resp.json();
-            errText = payload?.error || '';
-          } catch (_) {}
-          const transient = resp.status >= 500 || resp.status === 429;
-          lastErr = new Error(errText || `Server error (${resp.status}).`);
+          const { suspended, error: errText } = await readJsonOrSuspendedError(resp, `Server error (${resp.status}).`);
+          const transient = !suspended && (resp.status >= 500 || resp.status === 429);
+          lastErr = new Error(errText);
           if (!transient) throw lastErr;
         } catch (err) {
           if (signal?.aborted) throw err;
@@ -10294,20 +10368,57 @@
       }
     }
 
+    const SB_CLIENT_CATEGORIES = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro', 'preview', 'music_offtopic', 'filler'];
+
+    async function fetchSponsorBlockDirect(videoId) {
+      if (!videoId || !globalThis.crypto?.subtle) return null;
+      const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(videoId)));
+      const prefix = Array.from(new Uint8Array(hashBuf))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('')
+        .slice(0, 4);
+      const url = `https://sponsor.ajay.app/api/skipSegments/${prefix}?categories=${encodeURIComponent(JSON.stringify(SB_CLIENT_CATEGORIES))}`;
+      const resp = await fetch(url);
+      if (resp.status === 404) return [];
+      if (!resp.ok) throw new Error(`SponsorBlock HTTP ${resp.status}`);
+      const payload = await resp.json();
+      const entry = Array.isArray(payload) ? payload.find(item => item && item.videoID === videoId) : null;
+      if (!entry || !Array.isArray(entry.segments)) return [];
+      return entry.segments
+        .filter(seg => Array.isArray(seg?.segment) && seg.segment.length >= 2 && Number(seg.segment[1]) > Number(seg.segment[0]) && Number(seg.segment[0]) >= 0)
+        .map(seg => ({
+          start: Number(seg.segment[0]),
+          end: Number(seg.segment[1]),
+          category: String(seg.category || 'sponsor')
+        }))
+        .sort((a, b) => a.start - b.start);
+    }
+
     async function fetchSegments(id) {
       segments = []; handled = new Set(); askSegment = null; sbSkip.hidden = true;
       drawSegments();
       sbMessage.textContent = 'Checking SponsorBlock…';
       try {
-        const response = await fetch(`${API_BASE}/api/sponsorblock/${encodeURIComponent(id)}`);
-        const data = await response.json();
-        if (!response.ok) throw new Error();
-        segments = data.segments || [];
+        let resolved = null;
+        try {
+          resolved = await fetchSponsorBlockDirect(id);
+        } catch (_) {
+          resolved = null;
+        }
+        if (resolved === null) {
+          const response = await fetch(`${API_BASE}/api/sponsorblock/${encodeURIComponent(id)}`);
+          const data = await response.json();
+          if (!response.ok) throw new Error();
+          resolved = data.segments || [];
+        }
+        if (video?.id && video.id !== id) return;
+        segments = resolved;
         sbMessage.textContent = segments.length
           ? `${segments.length} SponsorBlock segment${segments.length === 1 ? '' : 's'} detected.`
           : 'No SponsorBlock segments found for this video.';
         drawSegments();
       } catch (_) {
+        if (video?.id && video.id !== id) return;
         sbMessage.textContent = 'SponsorBlock unavailable; normal playback continues.';
       }
     }
@@ -10330,9 +10441,25 @@
       const hasStats = item.view_count != null || item.views_text;
       if (item.channel_id && item.title && item.title !== 'YouTube video' && hasStats) return item;
       try {
-        const resp = await fetch(`${API_BASE}/api/video/${encodeURIComponent(item.id)}`);
-        if (!resp.ok) return item;
-        const meta = await resp.json();
+        let meta = null;
+        try {
+          const resp = await fetch(`${API_BASE}/api/video/${encodeURIComponent(item.id)}`);
+          if (resp.ok) meta = await resp.json();
+        } catch (_) {}
+        if (!meta) {
+          const invData = await fetchInvidiousVideoData(item.id, null, 8000);
+          if (invData && invData.title) {
+            meta = {
+              title: invData.title,
+              author: invData.author || '',
+              channel_id: invData.authorId || '',
+              duration: invData.lengthSeconds ?? null,
+              view_count: invData.viewCount ?? null,
+              published_text: invData.publishedText || ''
+            };
+          }
+        }
+        if (!meta) return item;
         if (video?.id !== item.id) return item;
         video = {
           ...item,
@@ -10361,7 +10488,7 @@
 
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
     const DRIVE_FOLDER_NAME = 'Clearplay Uploads';
-    const DRIVE_CHUNK_BYTES = 4 * 1024 * 1024;
+    const DRIVE_CHUNK_BYTES = 16 * 1024 * 1024;
     function createUploadControl(ui) {
       return {
         active: false,
@@ -11202,10 +11329,11 @@
       }
     }
 
-    async function resolveDrivePlayableUrl(item, { forTvCast = false } = {}) {
-      if (!forTvCast && item.driveStreamUrl) return item.driveStreamUrl;
+    async function resolveDrivePlayableUrl(item, { forTvCast = false, forDownload = false, forceProxy = false } = {}) {
+      if (!forTvCast && !forDownload && !forceProxy && item.driveStreamUrl) return item.driveStreamUrl;
       const fileId = item.driveFileId || String(item.id || '').replace(/^(?:gd_|rm_)/, '');
       if (!fileId) throw new Error('Missing Drive file ID.');
+      const fallbackName = item.fileName || `${item.title || 'video'}.mp4`;
 
       if (item.source === 'driveRoom' || item.roomCode) {
         const resp = await fetch(`${API_BASE}/api/rooms/stream-ticket`, {
@@ -11218,22 +11346,81 @@
             fileId
           })
         });
-        const ticketData = await resp.json().catch(() => ({}));
-        if (!resp.ok || !ticketData?.stream_path) {
-          throw new Error(ticketData?.error || 'Could not start Room video stream.');
+        const { data: ticketData, suspended, error: parsedErr } = await readJsonOrSuspendedError(
+          resp,
+          'Could not start Room video stream.'
+        );
+        if (suspended || !resp.ok || !ticketData?.stream_path) {
+          throw new Error(parsedErr || ticketData?.error || 'Could not start Room video stream.');
         }
+
+        const roomFileName = ticketData.name || fallbackName;
+        const roomMime = ticketData.mime_type || item.mimeType || 'video/mp4';
+
+        if (!forceProxy && ticketData.direct_url) {
+          if (forDownload && navigator.serviceWorker?.controller) {
+            try {
+              const apiKey = new URL(ticketData.direct_url).searchParams.get('key') || '';
+              if (apiKey) {
+                navigator.serviceWorker.controller.postMessage({
+                  type: 'REGISTER_DRIVE_STREAM',
+                  fileId,
+                  apiKey,
+                  mimeType: roomMime,
+                  fileName: roomFileName
+                });
+                return `/drive-stream/${encodeURIComponent(fileId)}?download=1&name=${encodeURIComponent(roomFileName)}`;
+              }
+            } catch (_) {}
+          }
+          return ticketData.direct_url;
+        }
+
+        if (!forceProxy && !forTvCast && navigator.serviceWorker?.controller) {
+          const cachedTok = typeof getCachedDriveToken === 'function' ? getCachedDriveToken() : '';
+          if (cachedTok) {
+            try {
+              const probe = await fetch(
+                `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+                {
+                  method: 'GET',
+                  headers: {
+                    Authorization: `Bearer ${cachedTok}`,
+                    Range: 'bytes=0-0'
+                  }
+                }
+              );
+              if (probe.ok || probe.status === 206) {
+                navigator.serviceWorker.controller.postMessage({
+                  type: 'REGISTER_DRIVE_STREAM',
+                  fileId,
+                  token: cachedTok,
+                  mimeType: roomMime,
+                  fileName: roomFileName
+                });
+                return forDownload
+                  ? `/drive-stream/${encodeURIComponent(fileId)}?download=1&name=${encodeURIComponent(roomFileName)}`
+                  : `/drive-stream/${encodeURIComponent(fileId)}`;
+              }
+            } catch (_) {}
+          }
+        }
+
         return `${API_BASE}${ticketData.stream_path}`;
       }
 
       const token = await ensureDriveToken({ interactive: true });
-      if (!forTvCast && navigator.serviceWorker?.controller) {
+      if (!forTvCast && !forceProxy && navigator.serviceWorker?.controller) {
         navigator.serviceWorker.controller.postMessage({
           type: 'REGISTER_DRIVE_STREAM',
           fileId,
           token,
-          mimeType: item.mimeType || 'video/mp4'
+          mimeType: item.mimeType || 'video/mp4',
+          fileName: fallbackName
         });
-        return `/drive-stream/${encodeURIComponent(fileId)}`;
+        return forDownload
+          ? `/drive-stream/${encodeURIComponent(fileId)}?download=1&name=${encodeURIComponent(fallbackName)}`
+          : `/drive-stream/${encodeURIComponent(fileId)}`;
       }
       const ticketResp = await fetch(`${API_BASE}/api/drive/ticket`, {
         method: 'POST',
@@ -11242,11 +11429,16 @@
           fileId,
           accessToken: token,
           mimeType: item.mimeType || 'video/mp4',
-          name: item.fileName || `${item.title || 'video'}.mp4`
+          name: fallbackName
         })
       });
-      if (!ticketResp.ok) throw new Error('Could not start Google Drive stream session.');
-      const ticketData = await ticketResp.json();
+      const { data: ticketData, suspended, error: parsedErr } = await readJsonOrSuspendedError(
+        ticketResp,
+        'Could not start Google Drive stream session.'
+      );
+      if (suspended || !ticketResp.ok || !ticketData?.stream_path) {
+        throw new Error(parsedErr || 'Could not start Google Drive stream session.');
+      }
       return `${API_BASE}${ticketData.stream_path}`;
     }
 
@@ -11579,23 +11771,138 @@
       roomStatusEl.classList.toggle('error', Boolean(isError));
     }
 
+    const roomServerBtn = document.querySelector('#room-server-btn');
+    const driveServerBtn = document.querySelector('#drive-server-btn');
+    const serverModal = document.querySelector('#server-modal');
+    const closeServerModalBtn = document.querySelector('#close-server-modal');
+    const serverUrlInput = document.querySelector('#server-url-input');
+    const serverUrlStatus = document.querySelector('#server-url-status');
+    const serverResetBtn = document.querySelector('#server-reset-btn');
+    const serverSaveBtn = document.querySelector('#server-save-btn');
+
+    function updateServerButtonsLabel() {
+      let customHost = '';
+      try {
+        const saved = localStorage.getItem(CUSTOM_API_STORAGE_KEY);
+        if (saved) customHost = new URL(saved).hostname;
+      } catch (_) {}
+      const label = customHost ? `⚙ ${customHost.slice(0, 18)}` : '⚙ Server URL';
+      if (roomServerBtn) roomServerBtn.textContent = label;
+      if (driveServerBtn) driveServerBtn.textContent = customHost ? `⚙ ${customHost.slice(0, 16)}` : '⚙ Server';
+    }
+    updateServerButtonsLabel();
+
+    function openServerModal() {
+      if (!serverModal) return;
+      let saved = '';
+      try { saved = localStorage.getItem(CUSTOM_API_STORAGE_KEY) || ''; } catch (_) {}
+      if (serverUrlInput) serverUrlInput.value = saved || (API_BASE !== DEFAULT_CLOUD_API_BASE ? API_BASE : '');
+      if (serverUrlStatus) {
+        serverUrlStatus.style.color = 'var(--muted)';
+        serverUrlStatus.textContent = `Active backend: ${API_BASE}`;
+      }
+      serverModal.hidden = false;
+      serverUrlInput?.focus();
+    }
+
+    function closeServerModal() {
+      if (serverModal) serverModal.hidden = true;
+    }
+
+    async function applyCustomServerUrl(rawUrl) {
+      const cleaned = sanitizeApiBaseInput(rawUrl);
+      if (rawUrl && !cleaned) {
+        if (serverUrlStatus) {
+          serverUrlStatus.style.color = '#ff7b7b';
+          serverUrlStatus.textContent = 'Enter a valid http:// or https:// URL (no spaces).';
+        }
+        return;
+      }
+      if (serverSaveBtn) serverSaveBtn.disabled = true;
+      if (serverResetBtn) serverResetBtn.disabled = true;
+      try {
+        const target = cleaned || (IS_LOCAL_HOST ? location.origin : DEFAULT_CLOUD_API_BASE);
+        if (serverUrlStatus) {
+          serverUrlStatus.style.color = 'var(--muted)';
+          serverUrlStatus.textContent = `Checking ${target}/health…`;
+        }
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 9000);
+        try {
+          const r = await fetch(`${target}/health`, { signal: ctrl.signal });
+          if (!r.ok && cleaned) {
+            throw new Error(`HTTP ${r.status}`);
+          }
+        } finally {
+          clearTimeout(t);
+        }
+        try {
+          if (cleaned) localStorage.setItem(CUSTOM_API_STORAGE_KEY, cleaned);
+          else localStorage.removeItem(CUSTOM_API_STORAGE_KEY);
+        } catch (_) {}
+        API_BASE = window.CLEARPLAY_API_BASE || target;
+        updateServerButtonsLabel();
+        closeServerModal();
+        showToast(cleaned ? `Connected to custom server: ${target}` : 'Switched back to default Render server.');
+        refreshRoomHostStatus();
+      } catch (err) {
+        if (serverUrlStatus) {
+          serverUrlStatus.style.color = '#ff7b7b';
+          serverUrlStatus.textContent = `Could not reach server (${err?.message || 'timeout'}). Check that proxy.py & tunnel are running.`;
+        }
+      } finally {
+        if (serverSaveBtn) serverSaveBtn.disabled = false;
+        if (serverResetBtn) serverResetBtn.disabled = false;
+      }
+    }
+
+    if (roomServerBtn) roomServerBtn.addEventListener('click', openServerModal);
+    if (driveServerBtn) driveServerBtn.addEventListener('click', openServerModal);
+    if (closeServerModalBtn) closeServerModalBtn.addEventListener('click', closeServerModal);
+    if (serverModal) serverModal.addEventListener('click', e => { if (e.target === serverModal) closeServerModal(); });
+    if (serverSaveBtn) serverSaveBtn.addEventListener('click', () => applyCustomServerUrl(serverUrlInput?.value || ''));
+    if (serverResetBtn) serverResetBtn.addEventListener('click', () => applyCustomServerUrl(''));
+
     async function refreshRoomHostStatus() {
       if (!roomHostPill || !roomHostQuotaTxt) return;
       try {
         const resp = await fetch(`${API_BASE}/api/rooms/status`);
-        const st = await resp.json();
+        const { data: st, suspended, error: suspendedErr } = await readJsonOrSuspendedError(
+          resp,
+          `Backend error (HTTP ${resp.status})`
+        );
+        if (suspended) {
+          roomHostPill.textContent = 'Server Suspended';
+          roomHostPill.classList.remove('connected');
+          roomHostQuotaTxt.textContent = suspendedErr;
+          if (roomHostAuthBtn) roomHostAuthBtn.hidden = true;
+          if (roomSetupGuide) {
+            roomSetupGuide.hidden = false;
+            roomSetupGuide.innerHTML =
+              `<strong>Render 5 GB Monthly Bandwidth Limit Reached (HTTP 503):</strong><br>` +
+              `Personal Google Drive Play &amp; Download still work at <strong>0 KB</strong> server cost. ` +
+              `To use Shared Rooms or Link Downloads right now, run the backend free on your Laptop + Cloudflare Tunnel:<br>` +
+              `1. Run on laptop: <code>python proxy.py</code><br>` +
+              `2. In a second terminal: <code>cloudflared tunnel --url http://127.0.0.1:5000</code><br>` +
+              `3. Paste the <code>https://...trycloudflare.com</code> URL below:<br>` +
+              `<div style="margin-top:8px;"><button id="room-suspended-switch-btn" class="ghost-btn" type="button">⚙ Switch Server URL</button></div>`;
+            roomSetupGuide.querySelector('#room-suspended-switch-btn')?.addEventListener('click', openServerModal);
+          }
+          return;
+        }
+        if (!resp.ok) throw new Error(suspendedErr || `HTTP ${resp.status}`);
         if (!st.configured) {
           roomHostPill.textContent = 'Setup Required';
           roomHostPill.classList.remove('connected');
-          roomHostQuotaTxt.textContent = 'Host needs to add OAuth credentials on Render server once.';
+          roomHostQuotaTxt.textContent = 'Host needs to add OAuth credentials on the backend server once.';
           if (roomHostAuthBtn) roomHostAuthBtn.hidden = true;
           if (roomSetupGuide) {
             roomSetupGuide.hidden = false;
             roomSetupGuide.innerHTML =
               `<strong>One-time Host Setup (to let friends upload into your 400 GB Drive):</strong><br>` +
               `1. Open <a href="https://console.cloud.google.com/apis/credentials?project=clearplay-yt" target="_blank" rel="noopener">Google Cloud Credentials ↗</a> &rarr; <strong>+ Create Credentials &rarr; OAuth client ID</strong> (Web application).<br>` +
-              `2. Add this Authorized Redirect URI:<br><code>${st.callback_url || 'https://clearplay.onrender.com/api/rooms/host-oauth/callback'}</code><br>` +
-              `3. Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in Render Environment Variables.<br>` +
+              `2. Add this Authorized Redirect URI:<br><code>${st.callback_url || `${API_BASE}/api/rooms/host-oauth/callback`}</code><br>` +
+              `3. Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in backend Environment Variables.<br>` +
               `4. Refresh here and click <strong>Authorize Host Drive</strong>.`;
           }
           return;
@@ -11611,7 +11918,9 @@
           }
           return;
         }
-        roomHostPill.textContent = st.has_env_refresh ? '24/7 Active' : 'Active (Temp)';
+        roomHostPill.textContent = st.has_env_refresh
+          ? (st.direct_room_stream ? '24/7 Direct Stream' : '24/7 Active')
+          : 'Active (Temp)';
         roomHostPill.classList.add('connected');
         if (roomHostAuthBtn) {
           roomHostAuthBtn.hidden = true;
@@ -11628,9 +11937,23 @@
           roomHostQuotaTxt.textContent = st.error ? `Host connected (${st.error})` : 'Host shared Drive is ready for rooms.';
         }
       } catch (_) {
-        roomHostPill.textContent = 'Server Waking';
+        const usingRender = String(API_BASE || '').includes('onrender.com');
+        roomHostPill.textContent = usingRender ? 'Offline / Suspended' : 'Server Offline';
         roomHostPill.classList.remove('connected');
-        roomHostQuotaTxt.textContent = 'Could not reach room backend right now.';
+        roomHostQuotaTxt.textContent = usingRender
+          ? 'Render server did not respond (waking up, or 5 GB monthly limit reached).'
+          : `Could not reach backend (${API_BASE}). Tap ⚙ Server URL to change or reset.`;
+        if (usingRender && roomSetupGuide) {
+          roomSetupGuide.hidden = false;
+          roomSetupGuide.innerHTML =
+            `<strong>Backend Unreachable or Suspended:</strong><br>` +
+            `Personal Drive Play &amp; Download continue working at <strong>0 KB</strong> server traffic. ` +
+            `If Render hit its 5 GB limit, switch Rooms &amp; Web Link transfers to your own Laptop + Cloudflare Tunnel:<br>` +
+            `1. <code>python proxy.py</code><br>` +
+            `2. <code>cloudflared tunnel --url http://127.0.0.1:5000</code><br>` +
+            `<div style="margin-top:8px;"><button id="room-suspended-switch-btn" class="ghost-btn" type="button">⚙ Switch Server URL</button></div>`;
+          roomSetupGuide.querySelector('#room-suspended-switch-btn')?.addEventListener('click', openServerModal);
+        }
       }
     }
 
@@ -12610,20 +12933,28 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
           });
-          const payload = await resp.json().catch(() => ({}));
-          if (resp.ok && payload?.jobId) return payload;
-          const transient = resp.status === 429 || resp.status >= 500;
-          lastErr = new Error(
-            payload?.error
-            || (resp.status === 429 ? 'Cloud server is waking up or rate-limited — retrying…' : `Server error (HTTP ${resp.status}).`)
+          const { data: payload, suspended, error: parsedErr } = await readJsonOrSuspendedError(
+            resp,
+            resp.status === 429 ? 'Cloud server is waking up or rate-limited — retrying…' : `Server error (HTTP ${resp.status}).`
           );
-          if (!transient) throw lastErr;
+          if (resp.ok && payload?.jobId) return payload;
+          const transient = !suspended && (resp.status === 429 || resp.status >= 500);
+          lastErr = new Error(parsedErr);
+          if (!transient) {
+            lastErr._nonRetryable = true;
+            throw lastErr;
+          }
         } catch (err) {
+          if (err?._nonRetryable) throw err;
           if (err?.message && !/waking|failed to fetch|network|load failed|timed out/i.test(err.message) && attempt === 0 && !err.name?.includes('TypeError')) {
             throw err;
           }
           lastErr = err?.name === 'TypeError'
-            ? new Error('Cloud server is waking up — please wait a few seconds…')
+            ? new Error(
+                attempt >= 2 && String(API_BASE).includes('onrender.com')
+                  ? 'Render backend unreachable or suspended (5 GB monthly limit reached). Tap ⚙ Server URL to use your Laptop/VPS tunnel.'
+                  : 'Cloud server is waking up — please wait a few seconds…'
+              )
             : err;
         }
         if (attempt < 2) {
@@ -12717,8 +13048,12 @@
           if (activeRemoteJobs[mode] !== jobState) return;
           try {
             const stResp = await fetch(`${API_BASE}/api/remote-upload/status/${encodeURIComponent(jobState.jobId)}`);
-            const job = await stResp.json().catch(() => ({}));
+            const { data: job, suspended, error: parsedErr } = await readJsonOrSuspendedError(
+              stResp,
+              `Lost contact with cloud transfer (HTTP ${stResp.status}).`
+            );
             if (!stResp.ok) {
+              if (suspended) throw new Error(parsedErr);
               const transient = stResp.status === 429 || stResp.status >= 500;
               if (transient && jobState.transientFails < 5) {
                 jobState.transientFails += 1;
@@ -12726,7 +13061,7 @@
                 jobState.timer = setTimeout(pollJob, 2400);
                 return;
               }
-              throw new Error(job?.error || `Lost contact with cloud transfer (HTTP ${stResp.status}).`);
+              throw new Error(parsedErr || `Lost contact with cloud transfer (HTTP ${stResp.status}).`);
             }
             if (activeRemoteJobs[mode] !== jobState) return;
             jobState.transientFails = 0;
@@ -13284,11 +13619,14 @@
           syncMediaSession();
           broadcastConnectSession(true, { isPlaying: false });
         });
+        let driveProxyFallbackTried = false;
         vid.addEventListener('error', async () => {
           if (video?.id !== item.id) return;
-          if (streamUrl.startsWith('/drive-stream/')) {
+          const activeSrc = vid.currentSrc || vid.getAttribute('src') || streamUrl || '';
+          if (!driveProxyFallbackTried && (activeSrc.includes('/drive-stream/') || activeSrc.includes('googleapis.com/drive/v3/'))) {
+            driveProxyFallbackTried = true;
             try {
-              const relayUrl = await resolveDrivePlayableUrl({ ...item, driveStreamUrl: '' }, { forTvCast: true });
+              const relayUrl = await resolveDrivePlayableUrl({ ...item, driveStreamUrl: '' }, { forceProxy: true });
               if (video?.id === item.id) {
                 vid.src = relayUrl;
                 vid.load();
@@ -14638,9 +14976,21 @@
       if (item.source === 'drive' || item.driveFileId) {
         try {
           showToast('Preparing original Drive download…');
-          const url = await resolveDrivePlayableUrl(item, { forTvCast: true });
-          const dlUrl = `${url}${url.includes('?') ? '&' : '?'}download=1`;
-          window.open(dlUrl, '_blank', 'noopener');
+          const url = await resolveDrivePlayableUrl(item, { forDownload: true });
+          const dlUrl = (!url.includes('googleapis.com') && !url.includes('download=1'))
+            ? `${url}${url.includes('?') ? '&' : '?'}download=1`
+            : url;
+          if (dlUrl.startsWith('/drive-stream/')) {
+            const a = document.createElement('a');
+            a.href = dlUrl;
+            a.download = item.fileName || `${item.title || 'video'}.mp4`;
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          } else {
+            window.open(dlUrl, '_blank', 'noopener');
+          }
         } catch (err) {
           showToast(err?.message || 'Connect Google Drive first to download.');
         }

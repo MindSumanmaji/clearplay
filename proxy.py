@@ -13,6 +13,7 @@ import ipaddress
 import json
 import logging
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -24,6 +25,7 @@ from urllib.parse import parse_qs, quote, quote_plus, unquote, urljoin, urlparse
 import xml.etree.ElementTree as ET
 
 import requests
+from requests.adapters import HTTPAdapter
 import yt_dlp
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 from flask_cors import CORS
@@ -1868,6 +1870,21 @@ def create_drive_stream_ticket():
     return jsonify({"ticket": ticket, "stream_path": f"/api/drive/stream/{ticket}"})
 
 
+_DRIVE_HTTP_LOCAL = threading.local()
+
+
+def _get_drive_http_session():
+    """Return a thread-local keep-alive Session for Google Drive API transfers."""
+    sess = getattr(_DRIVE_HTTP_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        _DRIVE_HTTP_LOCAL.session = sess
+    return sess
+
+
 @app.route("/api/drive/stream/<ticket>", methods=["GET", "HEAD"])
 def stream_drive_media(ticket):
     """Stream original-quality Google Drive video with HTTP Range support."""
@@ -1895,14 +1912,15 @@ def stream_drive_media(ticket):
     if range_hdr:
         req_headers["Range"] = range_hdr
 
+    sess = _get_drive_http_session()
     try:
-        upstream = requests.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
+        upstream = sess.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
         if upstream.status_code == 401 and entry.get("is_host_room"):
             upstream.close()
             token_to_use = _get_host_drive_access_token(force_refresh=True)
             entry["access_token"] = token_to_use
             req_headers["Authorization"] = f"Bearer {token_to_use}"
-            upstream = requests.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
+            upstream = sess.get(drive_url, headers=req_headers, stream=True, timeout=(6, 30))
     except requests.RequestException as err:
         return jsonify({"error": f"Could not connect to Google Drive: {type(err).__name__}"}), 502
 
@@ -1931,7 +1949,7 @@ def stream_drive_media(ticket):
 
     def _generate():
         try:
-            for chunk in upstream.iter_content(chunk_size=524288):
+            for chunk in upstream.iter_content(chunk_size=1048576):
                 if chunk:
                     yield chunk
         finally:
@@ -1944,14 +1962,58 @@ def stream_drive_media(ticket):
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_DRIVE_API_KEY = os.getenv("GOOGLE_DRIVE_API_KEY", "").strip()
 _HOST_DRIVE_LOCK = threading.Lock()
 _HOST_DRIVE_REFRESH_TOKEN = os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()
 _HOST_ACCESS_CACHE = {"token": "", "expires_at": 0.0}
 _HOST_OAUTH_STATES = {}
+_PUBLIC_READ_LOCK = threading.Lock()
+_PUBLIC_READ_FILES = set()
 ROOM_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 ROOM_ROOT_FOLDER_NAME = "Clearplay Rooms"
 ROOM_CODE_RE = re.compile(r"^[A-Z0-9]{4,16}$")
 PIN_HASH_RE = re.compile(r"^(?:[a-f0-9]{64}|)$")
+
+
+def _ensure_drive_anyone_reader(token, file_id):
+    """Ensure a verified Room file is readable directly via Drive API key without routing bytes through backend."""
+    if not file_id or not token:
+        return False
+    with _PUBLIC_READ_LOCK:
+        if file_id in _PUBLIC_READ_FILES:
+            return True
+    sess = _get_drive_http_session()
+    try:
+        perm_list = sess.get(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}/permissions",
+            params={"fields": "permissions(id,type,role)"},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=(5, 10),
+        )
+        if perm_list.ok:
+            for p in perm_list.json().get("permissions") or []:
+                if p.get("type") == "anyone" and p.get("role") in ("reader", "commenter", "writer", "owner"):
+                    with _PUBLIC_READ_LOCK:
+                        if len(_PUBLIC_READ_FILES) > 2000:
+                            _PUBLIC_READ_FILES.clear()
+                        _PUBLIC_READ_FILES.add(file_id)
+                    return True
+        add_perm = sess.post(
+            f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}/permissions",
+            params={"sendNotificationEmail": "false"},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"role": "reader", "type": "anyone"},
+            timeout=(5, 12),
+        )
+        if add_perm.ok or add_perm.status_code == 409:
+            with _PUBLIC_READ_LOCK:
+                if len(_PUBLIC_READ_FILES) > 2000:
+                    _PUBLIC_READ_FILES.clear()
+                _PUBLIC_READ_FILES.add(file_id)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _safe_redirect_origin(raw_origin):
@@ -2114,6 +2176,7 @@ def rooms_status():
         "configured": configured,
         "host_connected": host_connected,
         "has_env_refresh": bool(os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", "").strip()),
+        "direct_room_stream": bool(GOOGLE_DRIVE_API_KEY),
         "callback_url": callback_url,
         "host_email": host_email,
         "quota": quota,
@@ -2395,6 +2458,7 @@ def rooms_stream_ticket():
 
         mime_type = str(f_meta.get("mimeType") or "video/mp4")
         name = str(f_meta.get("name") or "video.mp4")
+        safe_mime = mime_type if mime_type.startswith("video/") or mime_type.startswith("audio/") else "video/mp4"
         now = time.time()
         ticket = secrets.token_urlsafe(24)
         with _DRIVE_TICKET_LOCK:
@@ -2407,12 +2471,24 @@ def rooms_stream_ticket():
             _DRIVE_TICKETS[ticket] = {
                 "file_id": file_id,
                 "access_token": tok,
-                "mime_type": mime_type if mime_type.startswith("video/") or mime_type.startswith("audio/") else "video/mp4",
+                "mime_type": safe_mime,
                 "name": name,
                 "expires_at": now + _DRIVE_TICKET_TTL,
                 "is_host_room": True,
             }
-        return jsonify({"ticket": ticket, "stream_path": f"/api/drive/stream/{ticket}"})
+        resp_payload = {
+            "ticket": ticket,
+            "stream_path": f"/api/drive/stream/{ticket}",
+            "file_id": file_id,
+            "name": name,
+            "mime_type": safe_mime,
+        }
+        if GOOGLE_DRIVE_API_KEY and _ensure_drive_anyone_reader(tok, file_id):
+            resp_payload["direct_url"] = (
+                f"https://www.googleapis.com/drive/v3/files/{quote(file_id)}"
+                f"?alt=media&acknowledgeAbuse=true&key={quote(GOOGLE_DRIVE_API_KEY)}"
+            )
+        return jsonify(resp_payload)
     except PermissionError as err:
         return jsonify({"error": str(err)}), 403
     except Exception as err:
@@ -2730,7 +2806,7 @@ def rooms_export_to_drive():
 
 _REMOTE_UPLOAD_JOBS = {}
 _REMOTE_UPLOAD_LOCK = threading.Lock()
-_REMOTE_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024  # 4 MiB (exact multiple of 256 KiB for Drive Resumable API)
+_REMOTE_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024  # 16 MiB (exact multiple of 256 KiB for Drive Resumable API)
 _REMOTE_JOB_TTL = 3600
 _REMOTE_MAX_ACTIVE = 6
 
@@ -2895,18 +2971,19 @@ def _update_remote_job(job_id, **fields):
 
 def _put_drive_chunk_with_retry(session_url, chunk_bytes, start, end, total_hdr, cancel_event):
     last_err = None
+    sess = _get_drive_http_session()
     for attempt in range(3):
         if cancel_event.is_set():
             raise InterruptedError("Upload cancelled.")
         try:
-            resp = requests.put(
+            resp = sess.put(
                 session_url,
                 headers={
                     "Content-Length": str(len(chunk_bytes)),
                     "Content-Range": f"bytes {start}-{end - 1}/{total_hdr}",
                 },
                 data=chunk_bytes,
-                timeout=(10, 90),
+                timeout=(10, 120),
             )
             if resp.status_code in (200, 201):
                 return "done", (resp.json() if resp.text else {})
@@ -2927,8 +3004,7 @@ def _put_drive_chunk_with_retry(session_url, chunk_bytes, start, end, total_hdr,
 
 
 def _stream_chunks_to_drive(job_id, byte_iter, session_url, known_total, cancel_event):
-    """Buffer byte_iter into exact 4 MiB chunks (256 KiB-aligned) and pipe directly to Google Drive."""
-    buf = bytearray()
+    """Buffer byte_iter into 256 KiB-aligned chunks and pipeline reads/uploads to Google Drive."""
     offset = 0
     started_at = time.time()
     uploaded_file = None
@@ -2952,53 +3028,102 @@ def _stream_chunks_to_drive(job_id, byte_iter, session_url, known_total, cancel_
             etaSeconds=eta,
         )
 
-    for piece in byte_iter:
-        if cancel_event.is_set():
-            raise InterruptedError("Upload cancelled.")
-        if not piece:
-            continue
-        buf.extend(piece)
-        while len(buf) > _REMOTE_UPLOAD_CHUNK_BYTES:
+    chunk_q = queue.Queue(maxsize=1)
+    stop_event = threading.Event()
+    prod_err = [None]
+    _sentinel = object()
+
+    def _producer():
+        buf = bytearray()
+        produced_any = False
+        try:
+            for piece in byte_iter:
+                if cancel_event.is_set() or stop_event.is_set():
+                    return
+                if not piece:
+                    continue
+                buf.extend(piece)
+                while len(buf) > _REMOTE_UPLOAD_CHUNK_BYTES:
+                    if cancel_event.is_set() or stop_event.is_set():
+                        return
+                    chunk = bytes(buf[:_REMOTE_UPLOAD_CHUNK_BYTES])
+                    del buf[:_REMOTE_UPLOAD_CHUNK_BYTES]
+                    produced_any = True
+                    while True:
+                        if cancel_event.is_set() or stop_event.is_set():
+                            return
+                        try:
+                            chunk_q.put((chunk, False), timeout=0.25)
+                            break
+                        except queue.Full:
+                            continue
+            if cancel_event.is_set() or stop_event.is_set():
+                return
+            if len(buf) > 0:
+                final_chunk = bytes(buf)
+                buf.clear()
+                produced_any = True
+                while True:
+                    if cancel_event.is_set() or stop_event.is_set():
+                        return
+                    try:
+                        chunk_q.put((final_chunk, True), timeout=0.25)
+                        break
+                    except queue.Full:
+                        continue
+            elif not produced_any:
+                prod_err[0] = RuntimeError("Source stream returned 0 bytes.")
+        except BaseException as err:
+            prod_err[0] = err
+        finally:
+            while not stop_event.is_set() and not cancel_event.is_set():
+                try:
+                    chunk_q.put(_sentinel, timeout=0.25)
+                    break
+                except queue.Full:
+                    continue
+
+    prod_thread = threading.Thread(target=_producer, daemon=True)
+    prod_thread.start()
+    try:
+        while True:
             if cancel_event.is_set():
                 raise InterruptedError("Upload cancelled.")
-            chunk = bytes(buf[:_REMOTE_UPLOAD_CHUNK_BYTES])
-            del buf[:_REMOTE_UPLOAD_CHUNK_BYTES]
-            end = offset + _REMOTE_UPLOAD_CHUNK_BYTES
-            status_flag, payload = _put_drive_chunk_with_retry(
-                session_url,
-                chunk,
-                offset,
-                end,
-                str(known_total) if (known_total and known_total >= end) else "*",
-                cancel_event,
-            )
-            offset = end
-            _emit_progress(offset)
-            if status_flag == "done":
-                uploaded_file = payload
+            try:
+                item = chunk_q.get(timeout=0.25)
+            except queue.Empty:
+                if not prod_thread.is_alive() and chunk_q.empty():
+                    break
+                continue
+            if item is _sentinel:
                 break
-        if uploaded_file is not None:
-            break
-
-    if cancel_event.is_set():
-        raise InterruptedError("Upload cancelled.")
-
-    if uploaded_file is None:
-        if offset == 0 and len(buf) == 0:
-            raise RuntimeError("Source stream returned 0 bytes.")
-        if len(buf) > 0:
-            final_chunk = bytes(buf)
-            end = offset + len(final_chunk)
+            chunk_bytes, is_final = item
+            end = offset + len(chunk_bytes)
+            total_hdr = str(end) if is_final else (str(known_total) if (known_total and known_total > end) else "*")
             status_flag, payload = _put_drive_chunk_with_retry(
                 session_url,
-                final_chunk,
+                chunk_bytes,
                 offset,
                 end,
-                str(end),
+                total_hdr,
                 cancel_event,
             )
             offset = end
-            uploaded_file = payload or {}
+            if not is_final:
+                _emit_progress(offset)
+            if is_final or status_flag == "done":
+                uploaded_file = payload or {}
+                if status_flag == "done" or is_final:
+                    break
+        if cancel_event.is_set():
+            raise InterruptedError("Upload cancelled.")
+        if prod_err[0] is not None:
+            raise prod_err[0]
+        if offset == 0 and uploaded_file is None:
+            raise RuntimeError("Source stream returned 0 bytes.")
+    finally:
+        stop_event.set()
+        prod_thread.join(timeout=2.0)
 
     _update_remote_job(
         job_id,
@@ -3308,7 +3433,7 @@ def _run_remote_upload_job(job_id, params):
             _update_remote_job(job_id, phase="uploading", message="Transferring directly to Google Drive…")
             uploaded_file = _stream_chunks_to_drive(
                 job_id,
-                resp.iter_content(chunk_size=524288),
+                resp.iter_content(chunk_size=1048576),
                 session_url,
                 known_total,
                 cancel_event,
@@ -3382,7 +3507,7 @@ def _run_remote_upload_job(job_id, params):
                                 resp = c_resp
                                 uploaded_file = _stream_chunks_to_drive(
                                     job_id,
-                                    c_resp.iter_content(chunk_size=524288),
+                                    c_resp.iter_content(chunk_size=1048576),
                                     session_url,
                                     known_total,
                                     cancel_event,
@@ -3478,7 +3603,7 @@ def _run_remote_upload_job(job_id, params):
                 _update_remote_job(job_id, phase="uploading", message="Transferring directly to Google Drive…")
                 uploaded_file = _stream_chunks_to_drive(
                     job_id,
-                    resp.iter_content(chunk_size=524288),
+                    resp.iter_content(chunk_size=1048576),
                     session_url,
                     known_total,
                     cancel_event,
@@ -3531,7 +3656,7 @@ def _run_remote_upload_job(job_id, params):
                     totalBytes=None,
                     message=f"Remuxing & streaming {file_name} to Google Drive…",
                 )
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=524288)
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=1048576)
                 first_chunk = proc.stdout.read(65536)
                 if not first_chunk:
                     err_txt = ""
@@ -3553,7 +3678,7 @@ def _run_remote_upload_job(job_id, params):
                     while True:
                         if cancel_event.is_set():
                             break
-                        block = proc.stdout.read(524288)
+                        block = proc.stdout.read(1048576)
                         if not block:
                             try:
                                 rc = proc.wait(timeout=5)

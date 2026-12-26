@@ -1,4 +1,4 @@
-const CACHE_NAME = 'clearplay-shell-v53';
+const CACHE_NAME = 'clearplay-shell-v54';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -14,10 +14,12 @@ const driveStreams = new Map();
 self.addEventListener('message', event => {
   const msg = event.data;
   if (!msg || typeof msg !== 'object') return;
-  if (msg.type === 'REGISTER_DRIVE_STREAM' && msg.fileId && msg.token) {
+  if (msg.type === 'REGISTER_DRIVE_STREAM' && msg.fileId && (msg.token || msg.apiKey)) {
     driveStreams.set(String(msg.fileId), {
-      token: String(msg.token),
+      token: msg.token ? String(msg.token) : '',
+      apiKey: msg.apiKey ? String(msg.apiKey) : '',
       mimeType: String(msg.mimeType || 'video/mp4'),
+      fileName: String(msg.fileName || ''),
       updatedAt: Date.now()
     });
   } else if (msg.type === 'CLEAR_DRIVE_STREAMS') {
@@ -51,21 +53,47 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Authorized direct stream bridge for user's Google Drive videos (zero proxy hop)
+  // Authorized direct stream & download bridge for Google Drive videos (0 KB proxy traffic)
   if (url.pathname.startsWith('/drive-stream/')) {
     const fileId = decodeURIComponent(url.pathname.slice('/drive-stream/'.length).split('/')[0] || '');
     const entry = driveStreams.get(fileId);
-    if (!entry || !entry.token) {
+    if (!entry || (!entry.token && !entry.apiKey)) {
       event.respondWith(new Response('Drive stream session unavailable', { status: 401 }));
       return;
     }
     const headers = new Headers();
-    headers.set('Authorization', `Bearer ${entry.token}`);
+    if (entry.token) headers.set('Authorization', `Bearer ${entry.token}`);
     const rangeHdr = req.headers.get('Range');
     if (rangeHdr) headers.set('Range', rangeHdr);
-    const driveUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true`;
+    let driveUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&acknowledgeAbuse=true`;
+    if (!entry.token && entry.apiKey) {
+      driveUrl += `&key=${encodeURIComponent(entry.apiKey)}`;
+    }
     const fetchOpts = { method: req.method, headers, mode: 'cors' };
     if (req.signal) fetchOpts.signal = req.signal;
+
+    if (url.searchParams.get('download') === '1' && req.method === 'GET') {
+      event.respondWith((async () => {
+        const upstream = await fetch(driveUrl, fetchOpts);
+        if (!upstream.ok) return upstream;
+        const respHeaders = new Headers(upstream.headers);
+        const rawName = (url.searchParams.get('name') || entry.fileName || 'video.mp4')
+          .replace(/[\r\n"/\\]+/g, '_')
+          .trim() || 'video.mp4';
+        const asciiName = rawName.replace(/[^\x20-\x7e]/g, '_');
+        const encodedName = encodeURIComponent(rawName)
+          .replace(/['()]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+          .replace(/\*/g, '%2A');
+        respHeaders.set('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedName}`);
+        return new Response(upstream.body, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: respHeaders
+        });
+      })());
+      return;
+    }
+
     event.respondWith(fetch(driveUrl, fetchOpts));
     return;
   }
